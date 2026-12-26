@@ -72,9 +72,10 @@ pub fn watch(pid: u32) {
     std::thread::sleep(second * 2);
     taskbar::settle();
 
-    // Auto-restart after an unexpected crash is opt-in (off by default) to avoid AV persistence heuristics.
+    // Automatically relaunch after an unexpected crash (unless it failed within the first 15s,
+    // which prevents a crash loop). Intentional exits signal `clean` and never restart.
     let (code, lived) = code;
-    let crashed = !clean && (code == PANIC || code >= 0xC000_0000) && lived > 60;
+    let crashed = !clean && (code == PANIC || code >= 0xC000_0000) && lived > 15;
     if crashed && Config::load(&util::data_dir().join("config.toml")).general.auto_restart {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(exe).spawn();

@@ -319,7 +319,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: false,
-            auto_restart: false,
+            auto_restart: true,
         }
     }
 }

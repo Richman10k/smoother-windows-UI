@@ -130,44 +130,47 @@ pub enum Slot {
     Bar(Island),
 }
 
-const GRIP_W: f32 = 38.0;
+const GRIP_W: f32 = 52.0;
 const GRIP_H: f32 = 12.0;
+/// How far the concave drag tab rises past the bubble's rim (the rest seats flush onto the rim).
+const GRIP_PROTRUDE: f32 = 10.5;
 
 struct Grip {
     layer: Layer,
+    parent: Option<ContainerVisual>,
     shown: Option<(Island, bool)>,
-    at: Option<(f32, f32)>,
+    bottom_edge: bool,
 }
 
 impl Grip {
     fn new(gfx: &Rc<Gfx>) -> Result<Grip> {
         let layer = gfx.layer()?;
         layer.visual.SetOpacity(0.0)?;
-        Ok(Grip { layer, shown: None, at: None })
+        Ok(Grip { layer, parent: None, shown: None, bottom_edge: true })
     }
-    fn paint(&self, st: &State, scale: f32, active: bool) -> Result<()> {
+    fn detach(&mut self) {
+        if let Some(p) = self.parent.take() {
+            let _ = p.Children().and_then(|c| c.Remove(&self.layer.visual));
+        }
+        let _ = self.layer.visual.StopAnimation(h!("Offset"));
+    }
+    fn paint(&self, st: &State, scale: f32, active: bool, bottom_edge: bool) -> Result<()> {
         let c = st.pal;
         let bg = if active {
             if c.dark {
-                c.tint.0.mix(c.accent, 0.25).alpha(0.92)
+                c.tint.0.mix(c.accent, 0.22).alpha((c.tint.0.a + 0.14).clamp(0.75, 0.96))
             } else {
-                c.raised.alpha(0.95)
+                c.raised.alpha(0.96)
             }
         } else if c.dark {
-            c.tint.0.alpha(0.84)
+            c.tint.0.alpha((c.tint.0.a + 0.08).clamp(0.68, 0.94))
         } else {
-            c.tint.0.alpha(0.90)
+            c.tint.0.alpha((c.tint.0.a + 0.06).clamp(0.78, 0.96))
         };
-        let border = if active { c.accent.alpha(0.75) } else { c.rim };
+        let rim = if active { c.accent.alpha(0.82) } else { c.rim };
         let dot = if active { c.text } else { c.dim };
         self.layer.paint(GRIP_W, GRIP_H, scale, |p| {
-            let a = p.area();
-            let r = a.h / 2.0;
-            p.fill(a, r, bg);
-            p.stroke(a.inset(0.5, 0.5), (r - 0.5).max(0.0), 1.0, border);
-            for dx in [-6.5, 0.0, 6.5] {
-                p.circle(a.cx() + dx, a.cy(), 1.55, dot);
-            }
+            p.grip_tab(p.area(), bottom_edge, bg, rim, dot);
         })
     }
 }
@@ -244,7 +247,6 @@ impl Overlay {
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
-        root.Children()?.InsertAtTop(&grip.layer.visual)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
@@ -332,7 +334,7 @@ impl Overlay {
             s.redo(&cx, &self.style)?;
         }
         if let Some((_, active)) = self.grip.shown {
-            let _ = self.grip.paint(st, self.scale, active);
+            let _ = self.grip.paint(st, self.scale, active, st.cfg.bar.edge == Edge::Bottom);
         }
         self.target = None;
         Ok(())
@@ -452,6 +454,11 @@ impl Overlay {
             }
         }
         for (i, s) in old {
+            if self.grip.shown.is_some_and(|(gi, _)| gi == i) || self.grip_island == Some(i) {
+                self.grip.detach();
+                self.grip.shown = None;
+                self.grip_island = None;
+            }
             s.glass.pop_out(motion.popover())?;
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
             self.leaving.push((s, c));
@@ -737,20 +744,20 @@ impl Overlay {
         }?;
         Some(f(&cx, surface))
     }
-    /// Position of the hover three-dot drag sliver above the centre of a resting island.
+    /// Position of the merged concave three-dot drag tab seated on the centre of a resting island.
     pub fn grip_rect(&self, st: &State, i: Island) -> Option<Rect> {
         let s = self.surface(Slot::Bar(i)).filter(|s| matches!(s.what, What::Island(_)))?;
         let r = s.rect;
         let y = match st.cfg.bar.edge {
-            Edge::Bottom => r.y - GRIP_H + 1.0,
-            Edge::Top => r.bottom() - 1.0,
+            Edge::Bottom => r.y - GRIP_PROTRUDE,
+            Edge::Top => r.bottom() - (GRIP_H - GRIP_PROTRUDE),
         };
         Some(rect((r.cx() - GRIP_W / 2.0).round(), y.round(), GRIP_W, GRIP_H))
     }
-    /// Show, reposition, or hide the hover three-dot drag handle above an island.
+    /// Show, attach, or hide the merged three-dot drag tab directly on an island's glass visual
+    /// so it tracks drags, hover lifts, and resizes in the compositor with zero lag.
     pub fn set_grip(&mut self, st: &State, motion: Motion, target: Option<(Island, bool)>) {
-        use smooth_compose::glass::{fade, scale};
-        use smooth_compose::parts::glide;
+        use smooth_compose::glass::{fade, go};
         use windows_numerics::Vector3;
 
         let target = target.filter(|(i, _)| self.side == Side::Here && self.grip_rect(st, *i).is_some());
@@ -758,31 +765,36 @@ impl Overlay {
         let mask_changed = self.grip_island != island;
         self.grip_island = island;
 
+        let bottom = st.cfg.bar.edge == Edge::Bottom;
         match target {
             Some((i, active)) => {
-                let Some(r) = self.grip_rect(st, i) else { return };
-                let p = px(r, self.scale);
-                let fresh = self.grip.shown.is_none();
-                let repaint = self.grip.shown.is_none_or(|(_, a)| a != active) || self.grip.layer.stale();
+                let same_island = self.grip.shown.is_some_and(|(gi, _)| gi == i) && self.grip.parent.is_some();
+                let repaint = !same_island || self.grip.shown.is_none_or(|(_, a)| a != active) || self.grip.bottom_edge != bottom || self.grip.layer.stale();
                 if repaint {
-                    let _ = self.grip.paint(st, self.scale, active);
+                    let _ = self.grip.paint(st, self.scale, active, bottom);
+                    self.grip.bottom_edge = bottom;
                 }
-                let _ = self.grip.layer.visual.SetCenterPoint(Vector3 { X: p.w / 2.0, Y: p.h / 2.0, Z: 0.0 });
-                let spring = if fresh { None } else { motion.follow() };
-                if self.grip.at != Some((p.x, p.y)) || fresh {
-                    let _ = glide(&self.grip.layer.visual, p.x, p.y, spring);
-                    self.grip.at = Some((p.x, p.y));
-                }
-                if fresh {
+                if !same_island {
+                    self.grip.detach();
+                    if let Some(s) = self.bar.iter().find(|b| b.0 == i).map(|b| &b.1) {
+                        let _ = s.glass.above.Children().and_then(|c| c.InsertAtTop(&self.grip.layer.visual));
+                        let y_off = if bottom { -GRIP_PROTRUDE * self.scale } else { -(GRIP_H - GRIP_PROTRUDE) * self.scale };
+                        if let Ok(vis) = self.grip.layer.visual.cast::<Visual>() {
+                            let _ = s.glass.pin_tab(&vis, GRIP_W * self.scale, y_off, bottom);
+                        }
+                        self.grip.parent = Some(s.glass.above.clone());
+                    }
+                    let cy = if bottom { GRIP_H * self.scale } else { 0.0 };
+                    let _ = self.grip.layer.visual.SetCenterPoint(Vector3 { X: GRIP_W * self.scale * 0.5, Y: cy, Z: 0.0 });
                     let _ = fade(&self.grip.layer.visual, Some(0.0), 1.0, motion.content_in(), Duration::ZERO);
-                    let _ = scale(&self.grip.layer.visual, Some(0.76), 1.0, motion.bounce(), Duration::ZERO);
+                    let _ = go(&self.grip.layer.visual, h!("Scale.Y"), Some(0.18), 1.0, motion.bounce(), Duration::ZERO);
                 }
                 self.grip.shown = Some((i, active));
             }
             None => {
                 if self.grip.shown.take().is_some() {
                     let _ = fade(&self.grip.layer.visual, None, 0.0, motion.content_out(), Duration::ZERO);
-                    let _ = scale(&self.grip.layer.visual, None, 0.76, motion.retreat(), Duration::ZERO);
+                    let _ = go(&self.grip.layer.visual, h!("Scale.Y"), None, 0.18, motion.retreat(), Duration::ZERO);
                 }
             }
         }

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 rust-version = "1.90"
 license = "GPL-3.0-only"
@@ -52,9 +52,9 @@ features = [
 ]
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
-opt-level = 3
+lto = false
+codegen-units = 16
+opt-level = 2
 panic = "unwind"
 strip = "none"
 

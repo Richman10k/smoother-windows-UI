@@ -250,6 +250,32 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
     }
+    /// A sleek concave-shouldered liquid-glass drag tab that rises seamlessly out of a bubble's edge.
+    pub fn grip_tab(&self, a: Rect, bottom_edge: bool, bg: Color, rim: Color, dot: Color) {
+        let (x0, x1) = (a.x, a.right());
+        let (base_y, tip_y) = if bottom_edge { (a.bottom(), a.y + 0.75) } else { (a.y, a.bottom() - 0.75) };
+        let sh = 14.0f32.min(a.w * 0.28);
+        let trace = |s: &ID2D1GeometrySink, closed: bool| unsafe {
+            s.BeginFigure(v2(x0, base_y), if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x0 + sh * 0.48, base_y), point2: v2(x0 + sh * 0.52, tip_y), point3: v2(x0 + sh, tip_y) });
+            s.AddLine(v2(x1 - sh, tip_y));
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x1 - sh * 0.52, tip_y), point2: v2(x1 - sh * 0.48, base_y), point3: v2(x1, base_y) });
+            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        };
+        if let (Some(g), Some(b)) = (
+            self.path(|s| trace(s, true)),
+            self.gradient(&[(0.0, bg), (0.76, bg.alpha((bg.a * 0.94).clamp(0.0, 1.0))), (1.0, bg.alpha((bg.a * 0.55).clamp(0.0, 1.0)))], (a.cx(), tip_y), (a.cx(), base_y)),
+        ) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+        if let (Some(g), Some(b)) = (self.path(|s| trace(s, false)), self.brush(rim)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, 1.0, &self.gfx.shared.round) }
+        }
+        let dot_y = if bottom_edge { a.y + a.h * 0.52 } else { a.bottom() - a.h * 0.52 };
+        for dx in [-5.5, 0.0, 5.5] {
+            self.circle(a.cx() + dx, dot_y, 1.35, dot);
+        }
+    }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {
         unsafe {
             let g = self.gfx.factory.CreatePathGeometry().ok()?;

@@ -85,19 +85,16 @@ fn main() {
     }
 }
 
-/// Gracefully close any already-running Smooth / Smoother UI instances and acquire the
-/// single-instance mutex so launching a new executable always replaces active copies cleanly
+/// Gracefully close any already-running Smooth / Smoother UI instances via cooperative IPC and
+/// acquire the single-instance mutex so launching a new executable replaces active copies cleanly
 /// without doubling up.
 fn replace_existing(hands_off: bool) -> bool {
     let stop_all = |wait: Duration| {
         for pid in win::call_all(win::Call::Quit, !hands_off) {
-            if !guard::ended(pid, wait) {
-                wins::end(pid);
-                let _ = guard::ended(pid, Duration::from_secs(2));
-            }
+            let _ = guard::ended(pid, wait);
         }
     };
-    stop_all(Duration::from_secs(5));
+    stop_all(Duration::from_secs(6));
     let since = Instant::now();
     while !guard::alone() {
         stop_all(Duration::from_secs(3));

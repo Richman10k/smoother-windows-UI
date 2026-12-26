@@ -38,9 +38,6 @@ pub fn autostart() -> bool {
 }
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
-    // Remove any legacy upstream "Smooth" startup entry so old and new versions never double up on login.
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, "Smooth");
-    util::reg_delete(HKEY_CURRENT_USER, RUN, "Smooth");
     if on {
         util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
     } else {

@@ -362,6 +362,19 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// Pin an attached tab of width `w` to the top-centre (bottom bar) or bottom-centre (top bar)
+    /// of this glass in the compositor so it tracks drags, lifts, and resizes with zero delay.
+    pub fn pin_tab(&self, v: &Visual, w: f32, y_offset: f32, bottom_edge: bool) -> Result<()> {
+        let expr = if bottom_edge {
+            format!("Vector3(g.px - g.w * g.ax + (g.w - {w}) * 0.5, g.py - g.h * g.ay + {y_offset}, 0)")
+        } else {
+            format!("Vector3(g.px - g.w * g.ax + (g.w - {w}) * 0.5, g.py - g.h * g.ay + g.h + {y_offset}, 0)")
+        };
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(expr))?;
+        x.SetReferenceParameter(h!("g"), &self.props)?;
+        v.StartAnimation(h!("Offset"), &x)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]

@@ -88,7 +88,15 @@ try {
         }
 
         if ($label -eq $nativeArch) {
-            $reported = (& $builtExe --version).Trim()
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($builtExe, "--version")
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $reported = $proc.StandardOutput.ReadToEnd().Trim()
+            $proc.WaitForExit()
+            if ($proc.ExitCode -ne 0) {
+                throw "smooth.exe --version exited with code $($proc.ExitCode)"
+            }
             $expected = "Smooth $buildVersion"
             if ($reported -ne $expected) {
                 throw "Version mismatch: binary reported '$reported', expected '$expected'"

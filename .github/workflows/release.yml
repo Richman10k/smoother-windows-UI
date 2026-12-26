@@ -59,8 +59,16 @@ jobs:
       - name: Verify --version output
         shell: pwsh
         run: |
-          $exe = "target/${{ matrix.target }}/release/smooth.exe"
-          $out = (& $exe --version).Trim()
+          $exe = (Resolve-Path "target/${{ matrix.target }}/release/smooth.exe").Path
+          $psi = [System.Diagnostics.ProcessStartInfo]::new($exe, "--version")
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $out = $proc.StandardOutput.ReadToEnd().Trim()
+          $proc.WaitForExit()
+          if ($proc.ExitCode -ne 0) {
+            throw "smooth.exe --version exited with code $($proc.ExitCode)"
+          }
           $want = "Smooth ${{ steps.ver.outputs.version }}"
           if ($out -ne $want) {
             throw "Expected '$want', got '$out'"

@@ -402,9 +402,10 @@ pub fn fullscreen(h: isize) -> Option<isize> {
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
     unsafe {
         let w = hwnd(h);
-        // A maximised window hangs a little over the edges, into the next monitor.
-        if IsZoomed(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor {
-            return false;
+        // A maximised window always covers its own monitor (and hangs slightly into neighbours, so
+        // only count it on the monitor it belongs to).
+        if IsZoomed(w).as_bool() {
+            return MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize == monitor;
         }
         let mut q = RECT::default();
         // Without the invisible edges that are there to be grabbed.

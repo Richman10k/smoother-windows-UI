@@ -95,10 +95,8 @@ pub fn hide() {
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
-        if state.is_some() {
-            set_state(ABS_AUTOHIDE);
-            cover();
-        }
+        set_state(ABS_AUTOHIDE);
+        cover();
     });
 }
 /// Hide what Explorer has shown again.
@@ -205,6 +203,24 @@ pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
         let r = info.rcWork;
         (r.left, r.top, r.right, r.bottom)
     })
+}
+
+/// Restore the screen-edge work area on `m` when the bar is not reserving space, clearing any
+/// orphaned AppBar strip left behind by a previously terminated instance so maximised windows
+/// fill the full screen behind the bubbles instead of exposing the desktop wallpaper.
+pub fn release_work_area(m: &crate::util::Monitor, top: bool) {
+    let m = m.clone();
+    ask(move || {
+        let Some((l, t, r, b)) = work_area(m.id) else { return };
+        let shrunk = if top { t > m.y } else { b < m.y + m.h };
+        if !shrunk {
+            return;
+        }
+        let mut rc = RECT { left: l, top: if top { m.y } else { t }, right: r, bottom: if top { b } else { m.y + m.h } };
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut rc as *mut _ as *mut _), SPIF_SENDCHANGE);
+        }
+    });
 }
 
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.

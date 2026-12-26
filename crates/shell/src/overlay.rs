@@ -346,11 +346,14 @@ impl Overlay {
         Ok(())
     }
 
-    /// Keep maximised windows off the bar.
-    pub fn reserve(&mut self, st: &State, on: bool) {
+    /// Keep maximised windows off the bar, or release any stale reserved strip so windows fill the screen.
+    pub fn reserve(&mut self, st: &State, on: bool, release: bool) {
         if !on {
             self.strip = None;
             self.strip_at = None;
+            if release {
+                smooth_platform::taskbar::release_work_area(&self.m, st.cfg.bar.edge == Edge::Top);
+            }
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
@@ -365,7 +368,7 @@ impl Overlay {
         let height = (layout::STRIP * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
         if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
-            self.reserve(st, true);
+            self.reserve(st, true, false);
         }
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.

@@ -334,7 +334,7 @@ fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
     ui.p.stroke(r, q, 1.0, ui.c.line);
 }
 
-const SHOT_W: f32 = 380.0;
+const SHOT_W: f32 = 400.0;
 const SHOT_PAD: f32 = 10.0;
 const SHOT_FOOT: f32 = 40.0;
 
@@ -371,8 +371,9 @@ pub fn shot(ui: &mut Ui) {
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
+        (g::COPY, tr("Copy"), Act::StashCopy(i.id)),
     ] {
-        ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
+        ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
     }
     foot.cut_left(8.0);
     foot.cut_right(4.0);

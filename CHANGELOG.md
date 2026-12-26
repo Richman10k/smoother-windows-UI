@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.6
+
+### Fixed & Improved
+
+- **Auto-hide & full-screen app backdrop fix:** Fixed a Windows work-area bug where an orphaned 58 px AppBar strip prevented maximized apps (VS Code, Chrome, etc.) from extending to the bottom edge — exposing the desktop wallpaper behind the bubbles and stopping *Hide by itself → When in the way* from triggering. Smoother UI now automatically releases stale screen-edge work-area reservations whenever auto-hide is enabled (or *Keep space for the bar* is off) and immediately detects maximized windows on each monitor, so apps fill 100% of the screen behind the glass and bubbles smoothly animate away and back over the active app.
+- **Screenshot popup Copy button:** Added a **Copy** icon button as the first (leftmost) action in the screenshot preview popup (`Copy | Draw on it | Show in folder | Keep | Delete`), complete with tooltips.
+- **Cleaner, user-friendly Appearance settings:** Added 4 one-click **Quick looks** presets (*Liquid Glass*, *Crystal*, *Frosted*, *Matte*), consolidated glass fine-tuning (*Opacity*, *Vibrancy*, *Edge glow*, *Roundness*, *Shadow*) into one compact card, and unified the **Custom RGB** mixer with live colour preview, inline hex box, and one-click screen **Pick** eyedropper.
+- **Default weather units set to Fahrenheit (`°F`).**
+
 ## 1.0.5
 
 ### New & Improved

@@ -202,53 +202,33 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Restart after a crash"), tr("Automatically relaunch if Smoother UI exits unexpectedly"), cfg.general.auto_restart, |c| c.general.auto_restart ^= true);
         }
         Page::Look => {
+            l.section(tr("Quick looks"));
+            look_presets(l);
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
-                tr("Glass style"),
-                tr("Frosted, Liquid & Crystal blur live behind windows"),
+                tr("Style"),
+                "",
                 picks!(cfg.look.glass, look.glass;
-                    tr("Frosted") => Glass::Live,
                     tr("Liquid") => Glass::Liquid,
                     tr("Crystal") => Glass::Crystal,
+                    tr("Frosted") => Glass::Live,
                     tr("Wallpaper") => Glass::Wallpaper,
                     tr("Solid") => Glass::Solid,
                 ),
             );
-            slider_row(l, tr("Tint opacity"), tr("How clear or solid the glass surface feels"), (cfg.look.tint - 0.10) / 0.85, &format!("{}%", (cfg.look.tint * 100.0).round() as i32), Slide::Tint);
-            slider_row(
-                l,
-                tr("Vibrancy"),
-                tr("Colour saturation shining through live glass"),
-                (cfg.look.vibrancy - 0.5) / 1.7,
-                &format!("{}%", (cfg.look.vibrancy * 100.0).round() as i32),
-                Slide::Vibrancy,
-            );
-            slider_row(l, tr("Glass rim"), tr("Brightness of the specular edge highlight"), cfg.look.rim / 2.0, &format!("{}%", (cfg.look.rim * 100.0).round() as i32), Slide::Rim);
-            slider_row(
-                l,
-                tr("Corner roundness"),
-                tr("Adjusts pill and panel corner curves"),
-                (cfg.look.roundness - 0.35) / 1.0,
-                &format!("{}%", (cfg.look.roundness * 100.0).round() as i32),
-                Slide::Roundness,
-            );
-            slider_row(l, tr("Shadow depth"), tr("Soft elevation shadow beneath islands and panels"), cfg.look.shadow / 1.8, &format!("{}%", (cfg.look.shadow * 100.0).round() as i32), Slide::Shadow);
-            l.section(tr("Glass tint"));
             tint_swatches(l);
-            l.field(tr("Custom tint hex"), tr("Leave empty to follow your accent hue"), Field::TintHex, "#0ea5e9");
-            l.section(tr("Accent & RGB"));
+            glass_sliders(l);
+            l.section(tr("Accent colour"));
             accent(l);
             rgb_mixer(l);
-            l.field(tr("Custom accent hex"), tr("Type any #rrggbb colour or leave empty for automatic"), Field::AccentHex, "#7aa2f7");
-            l.button(tr("Eyedropper"), tr("Pick an accent colour straight from anywhere on screen"), tr("Pick colour"), Act::PickAccent);
-            l.section(tr("Typography & motion"));
-            l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.section(tr("Motion & font"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+            l.field(tr("Typeface"), tr("Empty for the system font"), Field::Font, "Segoe UI");
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
-            l.button(tr("Reset appearance"), tr("Restore default glass, tint, accent and motion settings"), tr("Reset"), Act::Set(Rc::new(|c| c.look = Look::default())));
+            l.button(tr("Reset appearance"), tr("Back to defaults"), tr("Reset"), Act::Set(Rc::new(|c| c.look = Look::default())));
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
@@ -520,12 +500,69 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
-fn slider_row(l: &mut List, title: &str, sub: &str, v: f32, readout: &str, slide: Slide) {
-    if let Some(q) = l.row(title, sub, 240.0) {
-        let slider = rect(q.right() - 234.0, q.cy() - 14.0, 174.0, 28.0);
-        l.ui.slider(slider, v, None, title, slide);
-        let col = l.ui.c.dim;
-        l.ui.right(readout, rect(q.right() - 54.0, q.y, 54.0, q.h), 12.5, 600, col);
+fn look_presets(l: &mut List) {
+    let cur = &l.ui.st.cfg.look;
+    let r = l.a.cut_top(58.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c;
+    let presets: [(&str, &str, Glass, f32, f32, f32, f32, f32); 4] = [
+        (tr("Liquid Glass"), tr("Glossy & vivid"), Glass::Liquid, 0.42, 1.45, 1.35, 1.0, 1.05),
+        (tr("Crystal"), tr("Ultra clear"), Glass::Crystal, 0.26, 1.60, 1.55, 1.05, 0.90),
+        (tr("Frosted"), tr("Balanced blur"), Glass::Live, 0.62, 1.0, 1.0, 1.0, 1.0),
+        (tr("Matte"), tr("Clean & solid"), Glass::Solid, 0.90, 1.0, 0.55, 0.95, 0.85),
+    ];
+    for (cell, (name, sub, glass, tint, vib, rim, round, shadow)) in r.columns(4, 8.0).into_iter().zip(presets) {
+        let active = cur.glass == glass && (cur.tint - tint).abs() < 0.08;
+        l.ui.p.fill(cell, 13.0, if active { c.raised } else { c.card });
+        if active {
+            l.ui.p.stroke(cell, 13.0, 1.5, c.accent);
+        }
+        let q = cell.inset(11.0, 7.0);
+        l.ui.text(name, rect(q.x, q.y, q.w, 19.0), 13.0, 600, c.text);
+        l.ui.text(sub, rect(q.x, q.y + 19.0, q.w, 16.0), 11.5, 400, c.faint);
+        l.ui.spot(
+            cell,
+            name,
+            13.0,
+            Act::Set(Rc::new(move |cfg| {
+                cfg.look.glass = glass;
+                cfg.look.tint = tint;
+                cfg.look.vibrancy = vib;
+                cfg.look.rim = rim;
+                cfg.look.roundness = round;
+                cfg.look.shadow = shadow;
+                cfg.look.tint_color.clear();
+            })),
+        )
+        .role = Role::Radio(active);
+    }
+}
+
+fn glass_sliders(l: &mut List) {
+    let look = &l.ui.st.cfg.look;
+    let r = l.a.cut_top(168.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c;
+    l.ui.p.fill(r, ROW_RADIUS, c.card);
+    let mut q = r.inset(ROW_PAD, 10.0);
+    let rows = [
+        (tr("Opacity"), (look.tint - 0.10) / 0.85, format!("{}%", (look.tint * 100.0).round() as i32), Slide::Tint),
+        (tr("Vibrancy"), (look.vibrancy - 0.5) / 1.7, format!("{}%", (look.vibrancy * 100.0).round() as i32), Slide::Vibrancy),
+        (tr("Edge glow"), look.rim / 2.0, format!("{}%", (look.rim * 100.0).round() as i32), Slide::Rim),
+        (tr("Roundness"), (look.roundness - 0.35) / 1.0, format!("{}%", (look.roundness * 100.0).round() as i32), Slide::Roundness),
+        (tr("Shadow"), look.shadow / 1.8, format!("{}%", (look.shadow * 100.0).round() as i32), Slide::Shadow),
+    ];
+    for (name, v, readout, slide) in rows {
+        let mut line = q.cut_top(28.0);
+        l.ui.text(name, line.cut_left(104.0), 12.5, 400, c.text);
+        l.ui.right(&readout, line.cut_right(46.0), 12.0, 600, c.dim);
+        line.cut_right(8.0);
+        let bar = rect(line.x, line.cy() - 9.0, line.w, 18.0);
+        l.ui.slider(bar, v, None, name, slide);
     }
 }
 
@@ -541,11 +578,10 @@ fn tint_swatches(l: &mut List) {
         ("#f43f5e", tr("Rose")),
         ("#f59e0b", tr("Amber")),
         ("#10b981", tr("Emerald")),
-        ("#0f172a", tr("Midnight")),
         ("#e2e8f0", tr("Frost")),
     ];
     let width = choices.len() as f32 * 30.0;
-    let Some(q) = l.row(tr("Tint colour"), tr("Tint hue blended into the glass"), width) else { return };
+    let Some(q) = l.row(tr("Glass tint"), tr("Subtle hue blended into the glass"), width) else { return };
     let c = l.ui.c;
     let mut x = q.right();
     for (hex, label) in choices.iter().rev() {
@@ -561,16 +597,18 @@ fn tint_swatches(l: &mut List) {
             l.ui.p.ring(r.cx(), r.cy(), 12.2, 1.8, 1.0, c.text, c.text);
         }
         let v = (*hex).to_string();
-        l.ui.spot(r, label, 12.5, Act::Set(Rc::new(move |c| c.look.tint_color = v.clone()))).role = Role::Radio(selected);
+        let s = l.ui.spot(r, label, 12.5, Act::Set(Rc::new(move |c| c.look.tint_color = v.clone())));
+        s.role = Role::Radio(selected);
+        s.tip = Some(label.into());
     }
 }
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
-    let choices = ["", "windows", "#7aa2f7", "#38bdf8", "#2dd4bf", "#4ade80", "#a3e635", "#facc15", "#fb923c", "#fb7185", "#f472b6", "#a78bfa"];
+    let choices = ["", "windows", "#7aa2f7", "#38bdf8", "#2dd4bf", "#4ade80", "#facc15", "#fb923c", "#fb7185", "#f472b6", "#a78bfa"];
     let width = choices.len() as f32 * 28.0;
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), width) else { return };
+    let Some(q) = l.row(tr("Quick colours"), tr("Auto follows your wallpaper"), width) else { return };
     let c = l.ui.c;
     let mut x = q.right();
     for hex in choices.iter().rev() {
@@ -605,19 +643,25 @@ fn rgb_mixer(l: &mut List) {
     let st = l.ui.st;
     let col = smooth_core::color::Color::parse(&st.cfg.look.accent).unwrap_or(st.pal.accent);
     let hex = col.hex();
-    let r = l.a.cut_top(134.0).inset(0.0, 3.0);
+    let r = l.a.cut_top(140.0).inset(0.0, 3.0);
     if l.dry {
         return;
     }
     let c = l.ui.c;
     l.ui.p.fill(r, ROW_RADIUS, c.card);
     let mut q = r.inset(ROW_PAD, 10.0);
-    let mut head = q.cut_top(26.0);
-    let swatch = head.cut_right(82.0);
-    l.ui.p.fill(swatch, 9.0, col);
-    let on_col = if col.contrast(smooth_core::color::rgb(0x101014)) >= col.contrast(smooth_core::color::Color::WHITE) { smooth_core::color::rgb(0x101014) } else { smooth_core::color::Color::WHITE };
-    l.ui.center(&hex, swatch, 11.5, 600, on_col);
-    l.ui.text(tr("RGB colour mixer"), head, 13.5, 600, c.text);
+    let mut head = q.cut_top(30.0);
+    // Live preview swatch + screen eyedropper + hex input all in one clean header bar.
+    let pick_w = l.ui.p.measure(tr("Pick"), 12.0, 600) + 22.0;
+    l.ui.button(head.cut_right(pick_w).center(pick_w, 28.0), None, tr("Pick"), Kind::Normal, Act::PickAccent).tip = Some(tr("Pick colour").into());
+    head.cut_right(6.0);
+    let hex_box = head.cut_right(106.0).center(106.0, 28.0);
+    l.ui.field(hex_box, Field::AccentHex, &hex, None, 12.5);
+    head.cut_right(8.0);
+    let swatch = head.cut_right(26.0).center(24.0, 24.0);
+    l.ui.p.circle(swatch.cx(), swatch.cy(), 10.5, col);
+    l.ui.p.ring(swatch.cx(), swatch.cy(), 11.2, 1.2, 1.0, c.line, c.line);
+    l.ui.text(tr("Custom RGB"), head, 13.5, 600, c.text);
     q.cut_top(6.0);
     for (name, val, tint, slide) in [
         (tr("Red"), col.r, smooth_core::color::rgb(0xef4444), Slide::AccentR),

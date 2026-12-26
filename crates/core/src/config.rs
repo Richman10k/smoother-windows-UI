@@ -374,7 +374,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { town: None, units: Units::Fahrenheit }
     }
 }
 impl Default for SearchCfg {

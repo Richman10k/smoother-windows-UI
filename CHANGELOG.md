@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.5
+
+### New & Improved
+
+- **Windows 11 Start button integrated into the dynamic Pill:** Permanently moved the Windows 11 Start button from the Apps island onto the left side of the main dynamic Pill (with a subtle glass divider), right beside the greeting, media player, timer, and notifications. Clicking the Windows logo toggles the Start menu (right-click opens Power), while the Apps bubble is now dedicated cleanly to your app icons.
+
 ## 1.0.4
 
 ### Fixed & Improved

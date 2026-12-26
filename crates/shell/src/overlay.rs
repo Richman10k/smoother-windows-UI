@@ -439,7 +439,7 @@ impl Overlay {
                             self.bars.Children()?.InsertAtTop(&c.visual)?;
                         }
                     }
-                    if *i == Island::Apps {
+                    if *i == Island::Pill {
                         s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
                     self.bar.push((*i, s));

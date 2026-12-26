@@ -14,8 +14,10 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
-/// The sprite of the mark, among those of the apps.
+/// The sprite of the mark, permanently mounted on the left side of the dynamic pill.
 const START: &str = "start:";
+/// Width reserved on the left of the pill for the Windows Start button and hairline divider.
+const PILL_START_W: f32 = 45.0;
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -456,15 +458,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
-        s.pic = Some(START.into());
-    });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
+    if n == 0 {
+        f.add(SLOT, |ui, r| {
+            ui.p.icon(g::APPS, r, 15.0, c.faint);
+            ui.spot(r.center(36.0, 32.0), tr("Apps"), 11.0, Act::Toggle(What::Start));
+        });
+    }
     for t in &tasks[..n] {
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
@@ -545,14 +546,26 @@ pub fn music_color(st: &State) -> Color {
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    Some(rect(PILL_START_W + SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // Permanent Windows 11 Start button attached to the left side of the dynamic pill.
+    f.gap(6.0);
+    f.add(36.0, |ui, r| {
+        let a = r.center(36.0, 34.0);
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(20.0, 20.0), draw: Drawn::Mark, magnify: false });
+        let s = ui.spot(a, tr("Start"), 13.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.pic = Some(START.into());
+    });
+    f.add(3.0, |ui, r| {
+        ui.p.fill(rect(r.cx() - 0.5, r.y + 11.0, 1.0, r.h - 22.0), 0.5, c.line);
+    });
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
+            f.gap(12.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
             f.text(&greeting(st), 13.5, 600, c.text);

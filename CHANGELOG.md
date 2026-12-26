@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.0-custom.1
+
+### Security & Compatibility
+
+- Replaced the hidden `cmd.exe` self-deletion uninstall pattern with documented `MoveFileExW` cleanup.
+- Simplified the taskbar recovery watchdog to a direct process with explicit clean-exit IPC and opt-in crash restart (off by default).
+- Ensured all hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`, `SetWinEventHook`, clipboard listener) unhook cleanly on exit and panic, and only register clipboard monitoring when enabled.
+- Made all background network features (update checks, weather, GitHub activity, calendars, and remote AI limit URLs) opt-in under Settings → Privacy and Settings → Weather and accounts.
+- Fixed an ARM64 calling convention crash (`PowerSetActiveOverlayScheme`) so power mode switching works natively on Windows 11 ARM64 (Snapdragon) and x64.
+- Updated release profile (`opt-level = 3`, `lto = "thin"`, unstripped) and embedded full Windows `VERSIONINFO` metadata.
+
+### Releases & Auto-Updater
+
+- Repointed the self-updater to `Richman10k/smoother-windows-UI` via a single `UPDATE_REPO` constant, with SemVer `-custom.N` version support and SHA-256 verification (`digest` and `SHA256SUMS.txt`).
+- Added automated dual-architecture (Windows x64 + Windows ARM64) GitHub Releases and local `build-release.ps1` script.
+
 ## 0.5.0
 
 ### New

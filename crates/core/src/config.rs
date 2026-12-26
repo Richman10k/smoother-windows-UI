@@ -146,8 +146,10 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
-    /// Ask GitHub for new versions.
+    /// Ask GitHub for new versions (opt-in; off by default).
     pub updates: bool,
+    /// Automatically relaunch after an unexpected crash (opt-in; off by default).
+    pub auto_restart: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -265,6 +267,8 @@ pub struct Games {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
+    /// Master opt-in switch for background online requests (weather, GitHub, calendars, remote AI URLs).
+    pub online: bool,
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
@@ -300,7 +304,8 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            updates: false,
+            auto_restart: false,
         }
     }
 }
@@ -370,7 +375,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { online: false, github: String::new(), calendars: vec![], clipboard: true }
     }
 }
 

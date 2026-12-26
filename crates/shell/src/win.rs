@@ -314,7 +314,6 @@ pub fn host() -> Result<isize> {
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
-        smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
 }

@@ -22,7 +22,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{keys, taskbar, tray, util, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -109,14 +109,22 @@ fn run(trial: bool) {
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));
+    let cleanup = || {
+        keys::stop();
+        tray::stop();
+        wins::stop();
+        pick::stop();
+    };
     match std::panic::catch_unwind(|| app::start(how)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
+            cleanup();
             taskbar::give_back(PATIENCE);
             install::failed(&e);
             std::process::exit(1);
         }
         Err(_) => {
+            cleanup();
             taskbar::give_back(PATIENCE);
             std::process::exit(guard::PANIC as i32);
         }

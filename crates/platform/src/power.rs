@@ -60,13 +60,15 @@ pub fn mode() -> Option<Mode> {
 fn set_mode(m: Mode) {
     unsafe {
         let Some(f) = powrprof(s!("PowerSetActiveOverlayScheme")) else { return };
-        // The id is passed by value; on 64-bit Windows that means a pointer to a copy.
-        let f: unsafe extern "system" fn(GUID) -> u32 = std::mem::transmute(f);
-        f(match m {
+        // Native C signature is `DWORD WINAPI PowerSetActiveOverlayScheme(const GUID*)`.
+        // Passing by pointer works identically on x64 and ARM64 (passing by value crashes on ARM64).
+        let f: unsafe extern "system" fn(*const GUID) -> u32 = std::mem::transmute(f);
+        let guid = match m {
             Mode::Efficiency => EFFICIENCY,
             Mode::Balanced => GUID::zeroed(),
             Mode::Performance => BEST,
-        });
+        };
+        f(&guid);
     }
 }
 

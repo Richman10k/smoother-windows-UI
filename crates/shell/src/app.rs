@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, clipboard, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -194,6 +194,7 @@ pub struct App {
     pub game: bool,
     visible: bool,
     listening: bool,
+    watching_clipboard: bool,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -297,6 +298,7 @@ impl App {
             game: false,
             visible: true,
             listening: false,
+            watching_clipboard: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -618,9 +620,11 @@ impl App {
                 }
             }
             Tick::Towns => {
-                let q = self.st.draft(Field::Town).trim().to_string();
-                if q.chars().count() >= 2 {
-                    jobs::towns(&self.link, &q);
+                if self.st.cfg.feeds.online {
+                    let q = self.st.draft(Field::Town).trim().to_string();
+                    if q.chars().count() >= 2 {
+                        jobs::towns(&self.link, &q);
+                    }
                 }
             }
             Tick::Rescan => {
@@ -633,26 +637,30 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Tick::Weather => {
-                if let Some(t) = &self.st.cfg.weather.town {
-                    jobs::weather(&self.link, t);
-                    self.after(Tick::Weather, 30 * 60_000);
+                if self.st.cfg.feeds.online {
+                    if let Some(t) = &self.st.cfg.weather.town {
+                        jobs::weather(&self.link, t);
+                        self.after(Tick::Weather, 30 * 60_000);
+                    }
                 }
             }
             Tick::Calendars => {
-                let urls = self.st.cfg.feeds.calendars.clone();
-                if !urls.is_empty() {
-                    jobs::calendars(&self.link, urls);
-                    self.after(Tick::Calendars, 30 * 60_000);
+                if self.st.cfg.feeds.online {
+                    let urls = self.st.cfg.feeds.calendars.clone();
+                    if !urls.is_empty() {
+                        jobs::calendars(&self.link, urls);
+                        self.after(Tick::Calendars, 30 * 60_000);
+                    }
                 }
             }
             Tick::Github => {
-                if !self.st.cfg.feeds.github.is_empty() {
+                if self.st.cfg.feeds.online && !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                jobs::limits(&self.link, &self.st.cfg.ai, self.st.cfg.feeds.online);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
@@ -1276,6 +1284,15 @@ impl App {
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
+        let want_clip = self.st.cfg.feeds.clipboard;
+        if want_clip != self.watching_clipboard {
+            self.watching_clipboard = want_clip;
+            if want_clip {
+                clipboard::watch(self.host);
+            } else {
+                clipboard::unwatch(self.host);
+            }
+        }
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         keys::WIN.store(on && g.win_key, Relaxed);
@@ -1942,13 +1959,15 @@ impl App {
         }
         let was = self.memory.clone();
         let own = Version::own();
-        let news = self.memory.begin(own);
+        let news = self.memory.begin(&own);
         if self.memory != was {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
-        // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        // Only check for updates automatically when the user opted in.
+        if self.st.cfg.general.updates {
+            self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        }
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
@@ -1992,9 +2011,9 @@ impl App {
         }
         self.dirty |= topic::UPDATE;
         // Told once for each version, and not while somebody wants quiet. A later look tells it then.
-        let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
+        let Some(v) = self.st.update.newer().map(|r| r.version.clone()) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
-        if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
+        if (looking || !self.quiet() && !self.game) && self.memory.tell(&v) {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
             if looking {
                 return;
@@ -2053,11 +2072,23 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key, c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if was.feeds.online != now.feeds.online {
+            if now.feeds.online {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits] {
+                    self.later(t, 0);
+                }
+            } else {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Towns] {
+                    self.cancel(t);
+                }
+                self.st.towns.clear();
+            }
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
@@ -2079,6 +2110,8 @@ impl App {
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
+        } else if !now.general.updates && was.general.updates {
+            self.cancel(Tick::Update);
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
@@ -2132,8 +2165,15 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
+        if self.watching_clipboard {
+            clipboard::unwatch(self.host);
+            self.watching_clipboard = false;
+        }
         keys::stop();
         tray::stop();
+        wins::stop();
+        crate::pick::stop();
+        crate::guard::mark_clean_exit();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

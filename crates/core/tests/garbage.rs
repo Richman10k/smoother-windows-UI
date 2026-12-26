@@ -72,11 +72,12 @@ fn network_answers() {
 
 #[test]
 fn releases() {
+    const REPO: &str = "Richman10k/smoother-windows-UI";
     feed(
         &[
-            r##"{"tag_name":"v0.3.0","html_url":"https://github.com/fursonek/smooth/releases/tag/v0.3.0","body":"Hi\n## New\n- **a** [b](c) `d`\n  e","assets":[{"name":"smooth.exe","size":3000000,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","url":"https://api.github.com/repos/fursonek/smooth/releases/assets/1","browser_download_url":"https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe"}]}"##,
+            r##"{"tag_name":"v1.0.0-custom.1","html_url":"https://github.com/Richman10k/smoother-windows-UI/releases/tag/v1.0.0-custom.1","body":"Hi\n## New\n- **a** [b](c) `d`\n  e","assets":[{"name":"smooth-arm64.exe","size":3000000,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","url":"https://api.github.com/repos/Richman10k/smoother-windows-UI/releases/assets/1","browser_download_url":"https://github.com/Richman10k/smoother-windows-UI/releases/download/v1.0.0-custom.1/smooth-arm64.exe"}]}"##,
         ],
-        |t| drop(release::read(t)),
+        |t| drop(release::read_from(t, REPO, "arm64")),
     );
 }
 

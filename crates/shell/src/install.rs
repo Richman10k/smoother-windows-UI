@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use windows::core::{w, Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -138,10 +139,11 @@ pub fn uninstall() -> Done {
     }
     ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
-        // A running program cannot delete itself, so a command does it a moment later:
-        // this one file, and its folder if nothing else is in it.
-        let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
-        Command::new("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW.0).spawn().map_err(wrong)?;
+        // Schedule cleanup using the documented Win32 API rather than spawning a hidden cmd.exe self-delete loop.
+        unsafe {
+            let _ = MoveFileExW(&HSTRING::from(to.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT);
+            let _ = MoveFileExW(&HSTRING::from(home().as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
     } else {
         let _ = std::fs::remove_file(&to);
         let _ = std::fs::remove_dir(home());

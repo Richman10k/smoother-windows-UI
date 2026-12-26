@@ -2,11 +2,12 @@
 use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering::SeqCst};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU8, Ordering::SeqCst};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
@@ -28,6 +29,7 @@ pub fn file() -> Option<String> {
 /// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
+static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 const IDLE: u8 = 0;
 const LOOKING: u8 = 1;
 const TAKEN: u8 = 2;
@@ -81,6 +83,7 @@ pub fn colour(link: &Link) {
     let (x, y) = smooth_platform::util::cursor();
     AT.store((x as i64) << 32 | y as u32 as i64, SeqCst);
     smooth_platform::util::thread("colour hook", || unsafe {
+        HOOK_THREAD.store(GetCurrentThreadId(), SeqCst);
         let hooks = [SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0), SetWindowsHookExW(WH_KEYBOARD_LL, Some(keys), None, 0)];
         if hooks.iter().all(|h| h.is_ok()) {
             let mut m = MSG::default();
@@ -91,6 +94,7 @@ pub fn colour(link: &Link) {
         for h in hooks.into_iter().flatten() {
             let _ = UnhookWindowsHookEx(h);
         }
+        HOOK_THREAD.store(0, SeqCst);
     });
     let link = link.clone();
     smooth_platform::util::thread("colour", move || {
@@ -116,4 +120,23 @@ pub fn colour(link: &Link) {
         }
         STATE.store(IDLE, SeqCst);
     });
+}
+
+/// Cancel any active colour picker and unhook its listeners cleanly.
+pub fn stop() {
+    if STATE.load(SeqCst) == LOOKING {
+        STATE.store(DROPPED, SeqCst);
+    }
+    let t = HOOK_THREAD.load(SeqCst);
+    if t != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        for _ in 0..50 {
+            if HOOK_THREAD.load(SeqCst) == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
 }

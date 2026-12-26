@@ -402,7 +402,8 @@ pub fn agents(link: &Link) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+/// Remote `https://` sources are only fetched when `online` is enabled.
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, online: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -423,7 +424,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
-                true => usage::own(&fetched(s), s, os::util::now()),
+                true if online => usage::own(&fetched(s), s, os::util::now()),
+                true => vec![],
                 false => std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
             };
             found.own.push(own.len());

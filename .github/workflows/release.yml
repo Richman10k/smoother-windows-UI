@@ -2,51 +2,129 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  release:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          $cargo = Get-Content -Raw Cargo.toml
+          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not find workspace version in Cargo.toml"
+          }
+          $cargoVer = $Matches[1]
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tagVer = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($tagVer -ne $cargoVer) {
+              throw "Tag version ($tagVer) does not match Cargo.toml version ($cargoVer)"
+            }
+          }
+          "version=$cargoVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Set up Rust toolchain
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+
+      - name: Run workspace tests
+        shell: pwsh
+        run: cargo test --workspace
+
+      - name: Build release binary (${{ matrix.arch }})
+        shell: pwsh
+        run: cargo build --release --target ${{ matrix.target }} -p smooth-shell
+
+      - name: Verify --version output
+        shell: pwsh
+        run: |
+          $exe = "target/${{ matrix.target }}/release/smooth.exe"
+          $out = (& $exe --version).Trim()
+          $want = "Smooth ${{ steps.ver.outputs.version }}"
+          if ($out -ne $want) {
+            throw "Expected '$want', got '$out'"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe "dist/smooth-v${{ steps.ver.outputs.version }}-${{ matrix.arch }}.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smooth-${{ matrix.arch }}
+          path: dist/smooth-v${{ steps.ver.outputs.version }}-${{ matrix.arch }}.exe
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
       contents: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
-    defaults:
-      run:
-        shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-      - name: The tag, the program and the changelog agree
-        run: |
-          v="${TAG#v}"
-          grep -qx "version = \"$v\"" Cargo.toml
-          awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md
-      - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p smooth-shell
-      - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: smooth-*
+          path: release-assets
+          merge-multiple: true
+
       - name: Generate SHA256SUMS.txt
         shell: pwsh
         run: |
-          $hash = (Get-FileHash -Path "target/release/smooth.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          [System.IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", "$hash  smooth.exe`n", [System.Text.UTF8Encoding]::new($false))
-      - name: Attest build provenance
-        uses: actions/attest@v4
-        with:
-          subject-path: target/release/smooth.exe
-      # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" target/release/smooth.exe SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
-      # The version is out by now, so a Discord that does not answer must not make this look like a failure.
-      - name: Tell the Discord server
-        continue-on-error: true
-        env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-          PYTHONUTF8: 1
-        run: python .github/announce.py "$TAG" notes.md
+          $files = Get-ChildItem -Path release-assets -Filter "*.exe" | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Resolve-Path release-assets) "SHA256SUMS.txt"),
+            (($lines -join "`n") + "`n"),
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          Get-Content release-assets/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        run: |
+          $ver = $env:TAG -replace '^v', ''
+          $notes = @()
+          if (Test-Path CHANGELOG.md) {
+            $inSection = $false
+            foreach ($line in Get-Content CHANGELOG.md) {
+              if ($line -match '^##\s+(.+)$') {
+                $inSection = ($Matches[1].Trim() -eq $ver)
+                continue
+              }
+              if ($inSection) { $notes += $line }
+            }
+          }
+          $assets = Get-ChildItem -Path release-assets | ForEach-Object { $_.FullName }
+          if (($notes -join "").Trim().Length -gt 0) {
+            [System.IO.File]::WriteAllText("$PWD/notes.md", ($notes -join "`n"), [System.Text.UTF8Encoding]::new($false))
+            gh release create $env:TAG @assets --verify-tag --title "Smoother Windows UI v$ver" --notes-file notes.md
+          } else {
+            gh release create $env:TAG @assets --verify-tag --title "Smoother Windows UI v$ver" --generate-notes
+          }

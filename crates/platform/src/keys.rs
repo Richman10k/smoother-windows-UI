@@ -315,7 +315,7 @@ pub fn start(post: Post<Key>) {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     crate::util::thread("keys", move || unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         STATE.set((Machine::default(), Some(post)));
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
         THREAD.store(GetCurrentThreadId(), Relaxed);

@@ -57,7 +57,7 @@ pub fn draw(ui: &mut Ui) {
     head.cut_left(14.0);
     let own = Version::own();
     let newer = u.newer().is_some();
-    let shown = u.release.as_ref().map_or(own, |r| r.version);
+    let shown = u.release.as_ref().map_or(&own, |r| &r.version);
     ui.text(&format!("{} {shown}", smooth_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
     let sub = match (&u.stage, newer) {
         (_, true) => tr("You have {}").replace("{}", &own.to_string()),

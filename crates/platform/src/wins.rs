@@ -6,7 +6,7 @@ use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -514,6 +514,7 @@ pub enum Change {
 
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
+static WATCH_THREAD: AtomicU32 = AtomicU32::new(0);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
 const MOVES: Duration = Duration::from_millis(50);
 
@@ -585,8 +586,13 @@ pub fn watch(post: Post<Change>) {
             }
         }
     }
+    if WATCH_THREAD.load(Relaxed) != 0 {
+        return;
+    }
     crate::util::thread("windows", move || unsafe {
         POST.set(Some(post));
+        WATCH_THREAD.store(GetCurrentThreadId(), Relaxed);
+        let mut hooks = Vec::with_capacity(5);
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
@@ -594,14 +600,41 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
         ] {
-            SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            let h = SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            if !h.is_invalid() {
+                hooks.push(h);
+            }
         }
         follow(GetForegroundWindow());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
         }
+        if let Some(old) = FOLLOWED.take() {
+            let _ = UnhookWinEvent(old);
+        }
+        for h in hooks {
+            let _ = UnhookWinEvent(h);
+        }
+        POST.set(None);
+        WATCH_THREAD.store(0, Relaxed);
     });
+}
+
+/// Unhook all WinEvent listeners cleanly.
+pub fn stop() {
+    let t = WATCH_THREAD.load(Relaxed);
+    if t != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        for _ in 0..50 {
+            if WATCH_THREAD.load(Relaxed) == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 /// A readable name for a program without one: its file description, else the file name.

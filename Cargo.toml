@@ -3,11 +3,11 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.0"
+version = "1.0.0-custom.1"
 edition = "2021"
 rust-version = "1.90"
 license = "GPL-3.0-only"
-authors = ["Smooth contributors"]
+authors = ["Richman10k", "Smooth contributors"]
 
 [workspace.dependencies]
 smooth-shapes = { path = "crates/shapes" }
@@ -52,11 +52,11 @@ features = [
 ]
 
 [profile.release]
-lto = "fat"
+lto = "thin"
 codegen-units = 1
-opt-level = "s"
+opt-level = 3
 panic = "unwind"
-strip = true
+strip = "none"
 
 # Same speed class as release but builds in seconds; used for day-to-day work.
 [profile.fast]

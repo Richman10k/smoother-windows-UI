@@ -53,6 +53,12 @@ pub fn watch(h: isize) {
         let _ = AddClipboardFormatListener(crate::util::hwnd(h));
     }
 }
+/// Stop listening for clipboard updates.
+pub fn unwatch(h: isize) {
+    unsafe {
+        let _ = RemoveClipboardFormatListener(crate::util::hwnd(h));
+    }
+}
 
 /// More than this is not something to keep a note of.
 const LONGEST: usize = 200_000;

@@ -1,10 +1,10 @@
-//! Updating. The new version is fetched, checked and tried before anything is replaced. The old file
-//! stays next to it, and that old program watches over the first seconds of the new one: if it does not
-//! start, everything goes back to how it was.
+//! Updating. The new version is fetched, SHA-256 verified, and tested before anything is replaced.
+//! The previous binary stays alongside and watches the first seconds of the new one: if it fails to
+//! start, the old version is restored automatically.
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, LARGEST};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -12,7 +12,17 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+/// GitHub `owner/repo` that serves updates for this fork.
+/// Update this single constant to repoint the auto-updater at another repository.
+pub const UPDATE_REPO: &str = "Richman10k/smoother-windows-UI";
+
+/// Target architecture tag matched against release assets (`smooth-v<ver>-<arch>.exe`).
+#[cfg(target_arch = "aarch64")]
+pub const ARCH: &str = "arm64";
+#[cfg(not(target_arch = "aarch64"))]
+pub const ARCH: &str = "x64";
 
 /// What came of looking for a new version.
 pub enum Answer {
@@ -43,25 +53,16 @@ pub fn clean() {
     }
 }
 
-/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
-        link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
+        let url = format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest");
+        let answer = match web::get(&url) {
+            Ok(t) => release::read_from(&t, UPDATE_REPO, ARCH).map_or(Answer::Nothing, Answer::Newest),
+            Err(e) if web::missing(&e) => Answer::Nothing,
             Err(_) => Answer::Silence,
-        }));
+        };
+        link.send(Msg::Release(answer));
     });
 }
 
@@ -73,7 +74,20 @@ pub fn fetch(link: &Link, r: Release, trial: bool) {
         link.send(Msg::Updated(done));
     });
 }
+
+fn expected_sum(r: &Release) -> Result<String, String> {
+    if !r.sum.is_empty() {
+        return Ok(r.sum.clone());
+    }
+    let Some(sums_url) = &r.sums_url else {
+        return Err(tr("What arrived is not what was published").into());
+    };
+    let text = web::get(sums_url).map_err(|e| e.message())?;
+    release::checksum_for(&text, &r.asset).ok_or_else(|| tr("What arrived is not what was published").into())
+}
+
 fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
+    let want = expected_sum(r)?;
     let mut told = 0;
     let part = |n: usize| {
         let p = (n as u64 * 100 / r.size.max(1)).min(100);
@@ -82,14 +96,8 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
-        Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
-        }
-        b => b.map_err(|e| e.message())?,
-    };
-    if b.len() as u64 != r.size || sha256(&b) != r.sum {
+    let b = web::fetch(&r.url, LARGEST as usize, part).map_err(|e| e.message())?;
+    if b.len() as u64 != r.size || sha256(&b) != want {
         return Err(tr("What arrived is not what was published").into());
     }
     Ok(b)
@@ -115,7 +123,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
-    c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
+    c.spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
         e.to_string()
@@ -157,7 +165,10 @@ fn wait(p: &mut Child, time: Duration) -> Option<bool> {
 /// and take its place again if it ends badly or never gets anywhere.
 pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     if !guard::ended(pid, Duration::from_secs(20)) {
-        smooth_platform::wins::end(pid);
+        let _ = win::call(win::Call::Quit);
+        if !guard::ended(pid, Duration::from_secs(5)) {
+            smooth_platform::wins::end(pid);
+        }
     }
     let me = exe();
     // smooth.old.exe → smooth.exe
@@ -165,7 +176,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     if exe == me {
         return;
     }
-    let start = || Command::new(&exe).args(args).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+    let start = || Command::new(&exe).args(args).spawn();
     let ok = start().is_ok_and(|mut p| match wait(&mut p, Duration::from_secs(20)) {
         // Somebody may have closed it already.
         Some(ok) => ok,
@@ -221,7 +232,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r = Release {
+            version: release::Version::new(9, 9, 9, None),
+            asset: "smooth.exe".into(),
+            notes: vec![],
+            url: String::new(),
+            api: String::new(),
+            size: 0,
+            sum: String::new(),
+            sums_url: None,
+            page: String::new(),
+        };
         assert!(replace(&exe, b"not a program", &r, false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

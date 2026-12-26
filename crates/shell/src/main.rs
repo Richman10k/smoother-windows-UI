@@ -28,9 +28,9 @@ use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "smoother-ui [option]
-  (nothing)     start, or open the settings of the running copy
+  (nothing)     start, automatically replacing any active running version
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
-  --quit        end the running copy
+  --quit        end all running copies
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
@@ -68,8 +68,8 @@ fn main() {
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
         "--quit" => {
-            // Come back only when it is gone, so that whatever follows can start a new one.
-            if let Some(pid) = win::call(win::Call::Quit) {
+            // Come back only when every running copy is gone, so whatever follows starts cleanly.
+            for pid in win::call_all(win::Call::Quit, true) {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
@@ -85,19 +85,38 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+/// Gracefully close any already-running Smooth / Smoother UI instances and acquire the
+/// single-instance mutex so launching a new executable always replaces active copies cleanly
+/// without doubling up.
+fn replace_existing(hands_off: bool) -> bool {
+    let stop_all = |wait: Duration| {
+        for pid in win::call_all(win::Call::Quit, !hands_off) {
+            if !guard::ended(pid, wait) {
+                wins::end(pid);
+                let _ = guard::ended(pid, Duration::from_secs(2));
+            }
+        }
+    };
+    stop_all(Duration::from_secs(5));
     let since = Instant::now();
     while !guard::alone() {
-        // The other copy may be about to end. Then this one takes its place.
-        match win::call(win::Call::Show) {
-            Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
-            _ if since.elapsed() > Duration::from_secs(5) => return,
-            _ => std::thread::sleep(Duration::from_millis(50)),
+        stop_all(Duration::from_secs(3));
+        if since.elapsed() > Duration::from_secs(10) {
+            return false;
         }
+        std::thread::sleep(Duration::from_millis(25));
     }
+    true
+}
+
+fn run(trial: bool) {
     let var = |k: &str| std::env::var(k).ok();
+    let hands_off = var("SMOOTH_TEST").is_some();
+    if !replace_existing(hands_off) {
+        return;
+    }
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let how = app::Run { trial, hands_off, screens };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);

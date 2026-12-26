@@ -472,7 +472,7 @@ pub fn cancel_ime(h: isize) {
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
 }
-/// Send a request to the instance that is already running.
+/// Send a request to the instance that is already running for the same data folder.
 pub fn call(c: Call) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
@@ -481,6 +481,28 @@ pub fn call(c: Call) -> Option<u32> {
         GetWindowThreadProcessId(h, Some(&mut pid));
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
+}
+/// Send a request to every active Smooth / Smoother UI instance (excluding this process).
+/// When `all_homes` is true, matches instances regardless of their data folder so launching a new
+/// executable always clears any older active version cleanly.
+pub fn call_all(c: Call, all_homes: bool) -> Vec<u32> {
+    let me = std::process::id();
+    let msg = call_message();
+    let title = (!all_homes).then(home);
+    let query = title.as_ref().map_or(PCWSTR::null(), |t| PCWSTR(t.as_ptr()));
+    let mut pids = vec![];
+    unsafe {
+        let mut after = None;
+        while let Ok(h) = FindWindowExW(None, after, HOST, query) {
+            after = Some(h);
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != 0 && pid != me && PostMessageW(Some(h), msg, WPARAM(c as usize), LPARAM(0)).is_ok() && !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
 }
 
 #[cfg(test)]

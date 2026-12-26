@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.2
+
+### New & Improved
+
+- **Automatic single-instance replacement on launch:** Whenever you launch a new Smoother UI `.exe` (or `--try`), it now automatically signals and clears any already-running Smooth or Smoother UI instance, waits cleanly for its hooks and overlays to shut down, and takes over seamlessly so only the new version runs — never doubling up.
+- **Clean startup migration:** Toggling *Start with Windows* also removes any legacy upstream `Smooth` startup entry so older versions do not launch alongside Smoother UI on sign-in.
+
 ## 1.0.1
 
 ### New & Improved

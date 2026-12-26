@@ -18,7 +18,7 @@
 > - Native **Windows 11 ARM64** support alongside x64 (fixing an ARM64 ABI crash in power mode switching and adding dual-arch builds).
 > - Hardening to reduce **Windows Defender / firewall false positives** (clean watchdog lifecycle, documented `MoveFileExW` uninstall, full hook cleanup on exit/panic, unstripped release binaries with complete Windows version metadata).
 > - **Opt-in networking** (zero background network calls unless explicitly enabled in Settings).
-> - Independent versioning (`1.0.3`), SHA-256 verified self-updates from this fork, and automated x64/ARM64 GitHub Releases.
+> - Independent versioning (`1.0.4`), SHA-256 verified self-updates from this fork, and automated x64/ARM64 GitHub Releases.
 
 ---
 

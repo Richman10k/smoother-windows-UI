@@ -250,30 +250,41 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
     }
-    /// A sleek concave-shouldered liquid-glass drag tab that rises seamlessly out of a bubble's edge.
-    pub fn grip_tab(&self, a: Rect, bottom_edge: bool, bg: Color, rim: Color, dot: Color) {
+    /// A sleek concave-shouldered liquid-glass drag tab that merges seamlessly into a bubble's rim.
+    /// `protrude` is how many DIPs the arch rises past the bubble's rim; the remaining height
+    /// overlaps inside the bubble, hiding the horizontal rim across the neck and feathering smoothly
+    /// into the bubble's surface.
+    pub fn grip_tab(&self, a: Rect, protrude: f32, bottom_edge: bool, bg: Color, rim: Color, dot: Color) {
         let (x0, x1) = (a.x, a.right());
-        let (base_y, tip_y) = if bottom_edge { (a.bottom(), a.y + 0.75) } else { (a.y, a.bottom() - 0.75) };
-        let sh = 14.0f32.min(a.w * 0.28);
-        let trace = |s: &ID2D1GeometrySink, closed: bool| unsafe {
-            s.BeginFigure(v2(x0, base_y), if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
-            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x0 + sh * 0.48, base_y), point2: v2(x0 + sh * 0.52, tip_y), point3: v2(x0 + sh, tip_y) });
+        let sh = 11.0f32.min(a.w * 0.28);
+        let (tip_y, rim_y, inner_y) = if bottom_edge { (a.y + 0.6, a.y + protrude + 0.5, a.bottom()) } else { (a.bottom() - 0.6, a.bottom() - protrude - 0.5, a.y) };
+        // Open outer contour: meets the bubble's 0.5px rim tangentially with zero bottom divider.
+        let arch = |s: &ID2D1GeometrySink, closed: bool| unsafe {
+            s.BeginFigure(v2(x0, rim_y), if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x0 + sh * 0.55, rim_y), point2: v2(x0 + sh * 0.45, tip_y), point3: v2(x0 + sh, tip_y) });
             s.AddLine(v2(x1 - sh, tip_y));
-            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x1 - sh * 0.52, tip_y), point2: v2(x1 - sh * 0.48, base_y), point3: v2(x1, base_y) });
-            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x1 - sh * 0.45, tip_y), point2: v2(x1 - sh * 0.55, rim_y), point3: v2(x1, rim_y) });
+            if closed {
+                // Skirt extends inside the bubble to smoothly cover the rim neck and dissolve into the glass.
+                s.AddLine(v2(x1 - 2.0, inner_y));
+                s.AddLine(v2(x0 + 2.0, inner_y));
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            } else {
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
         };
-        if let (Some(g), Some(b)) = (
-            self.path(|s| trace(s, true)),
-            self.gradient(&[(0.0, bg), (0.76, bg.alpha((bg.a * 0.94).clamp(0.0, 1.0))), (1.0, bg.alpha((bg.a * 0.55).clamp(0.0, 1.0)))], (a.cx(), tip_y), (a.cx(), base_y)),
-        ) {
+        let neck_t = ((rim_y - tip_y).abs() / (inner_y - tip_y).abs().max(1.0)).clamp(0.4, 0.85);
+        if let (Some(g), Some(b)) =
+            (self.path(|s| arch(s, true)), self.gradient(&[(0.0, bg), (neck_t, bg.alpha(0.96)), ((neck_t + 0.10).min(0.96), bg.alpha(0.75)), (1.0, bg.alpha(0.0))], (a.cx(), tip_y), (a.cx(), inner_y)))
+        {
             unsafe { self.dc.FillGeometry(&g, &b, None) }
         }
-        if let (Some(g), Some(b)) = (self.path(|s| trace(s, false)), self.brush(rim)) {
+        if let (Some(g), Some(b)) = (self.path(|s| arch(s, false)), self.brush(rim)) {
             unsafe { self.dc.DrawGeometry(&g, &b, 1.0, &self.gfx.shared.round) }
         }
-        let dot_y = if bottom_edge { a.y + a.h * 0.52 } else { a.bottom() - a.h * 0.52 };
-        for dx in [-5.5, 0.0, 5.5] {
-            self.circle(a.cx() + dx, dot_y, 1.35, dot);
+        let dot_y = if bottom_edge { a.y + protrude * 0.56 } else { a.bottom() - protrude * 0.56 };
+        for dx in [-5.0, 0.0, 5.0] {
+            self.circle(a.cx() + dx, dot_y, 1.3, dot);
         }
     }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {

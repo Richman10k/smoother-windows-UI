@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.4
+
+### Fixed & Improved
+
+- **Dedicated per-island merged drag tabs (zero wrong-bubble sticking):** Each island now owns its own permanently attached drag tab inside its own glass visual instead of reparenting a shared visual across bubbles. Moving between islands cleanly retracts the previous bubble's tab and grows the new bubble's tab in sync.
+- **Continuous rimless top outline:** Refined the concave liquid-glass drag tab (`42px` compact width so it fits even narrow bubbles like AI rings) with tangential rim fillets and an inward-dissolving glass skirt that hides the horizontal top border across the neck so the tab and bubble read as one continuous surface.
+
 ## 1.0.3
 
 ### Fixed & Improved

@@ -371,11 +371,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
+                let items: Vec<_> = on_bar(st).take(4).collect();
+                let (step, stroke) = if items.len() > 3 { (2.85, 1.9) } else { (3.7, 2.3) };
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
+                    for (i, (_, w)) in items.iter().enumerate() {
                         let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        ui.p.ring(r.cx(), r.cy(), 10.7 - step * i as f32, stroke, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
                 });
                 f.x += (f.h - 24.0) / 2.0;

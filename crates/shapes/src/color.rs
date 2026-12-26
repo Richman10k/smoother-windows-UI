@@ -147,18 +147,44 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::with_options(dark, accent, strength, None, 1.0, false, false)
+    }
+    pub fn with_options(dark: bool, accent: Color, strength: f32, tint_color: Option<Color>, rim_scale: f32, liquid: bool, crystal: bool) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
+        let strength = strength.clamp(0.10, 0.95);
+        let rim_scale = rim_scale.clamp(0.0, 2.0);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
+        let eff = if crystal {
+            (strength * 0.56).clamp(0.08, 0.72)
+        } else if liquid {
+            (strength * 0.78).clamp(0.12, 0.86)
+        } else {
+            strength
+        };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            let (base, deep) = match tint_color {
+                Some(tc) => {
+                    let (th, ts, tl) = tc.hsl();
+                    (
+                        Color::from_hsl(th, (ts * 0.45).clamp(0.10, 0.56), (0.065 + tl * 0.085).clamp(0.055, 0.16)),
+                        Color::from_hsl(th, (ts * 0.52).clamp(0.14, 0.62), (0.048 + tl * 0.065).clamp(0.04, 0.13)),
+                    )
+                }
+                None => (Color::from_hsl(h, 0.16, 0.075), Color::from_hsl(h, 0.20, 0.055)),
+            };
+            let base_rim = if crystal {
+                0.34
+            } else if liquid {
+                0.28
+            } else {
+                0.16
+            };
             Self {
                 dark,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
                 faint: Color::WHITE.alpha(0.42),
-                card: Color::WHITE.alpha(0.065),
+                card: Color::WHITE.alpha(if crystal { 0.08 } else { 0.065 }),
                 track: Color::WHITE.alpha(0.12),
                 well: Color::WHITE.alpha(0.065),
                 raised: Color::WHITE.alpha(0.17),
@@ -166,21 +192,45 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
+                tint: (base.alpha(eff), deep.alpha((eff + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                rim: Color::WHITE.alpha((base_rim * rim_scale).clamp(0.0, 0.96)),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
             }
         } else {
             // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let light_strength = if crystal {
+                (0.24 + eff * 0.58).clamp(0.20, 0.88)
+            } else if liquid {
+                (0.34 + eff * 0.54).clamp(0.28, 0.92)
+            } else {
+                1.0 - (1.0 - eff) * 0.62
+            };
+            let (base, bottom) = match tint_color {
+                Some(tc) => {
+                    let (th, ts, tl) = tc.hsl();
+                    let top = Color::from_hsl(th, (ts * 0.45).clamp(0.14, 0.52), (0.96 - (1.0 - tl) * 0.09).clamp(0.86, 0.97));
+                    let bot = top.mix(Color::from_hsl(th, (ts * 0.55).clamp(0.20, 0.60), 0.88), 0.55);
+                    (top, bot)
+                }
+                None => {
+                    let top = Color::from_hsl(h, 0.30, 0.97);
+                    (top, top.mix(Color::from_hsl(h, 0.35, 0.9), 0.6))
+                }
+            };
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
             }
+            let base_rim = if crystal {
+                0.88
+            } else if liquid {
+                0.82
+            } else {
+                0.70
+            };
             Self {
                 dark,
                 text: rgb(0x16161a),
@@ -194,9 +244,9 @@ impl Palette {
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                tint: (base.alpha(light_strength), bottom.alpha((light_strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
+                rim: Color::WHITE.alpha((base_rim * rim_scale).clamp(0.0, 0.96)),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),

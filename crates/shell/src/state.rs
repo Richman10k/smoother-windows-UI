@@ -111,6 +111,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    AccentHex,
+    TintHex,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -123,6 +125,13 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Vibrancy,
+    Rim,
+    Roundness,
+    Shadow,
+    AccentR,
+    AccentG,
+    AccentB,
     IconSize,
 }
 
@@ -219,6 +228,7 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    PickAccent,
     Quit,
     RestartExplorer,
 }

@@ -572,13 +572,13 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
+    /// Subtle press feedback on the Start Windows logo while Start is open (kept upright).
     pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
         if std::mem::replace(&mut self.turned, on) == on {
             return Ok(());
         }
         match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            Some((_, l)) => scale(&l.visual, None, if on { 0.90 } else { 1.0 }, cx.motion.panel(), Duration::ZERO),
             None => Ok(()),
         }
     }
@@ -804,7 +804,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius_for(cx.st, &self.what, r.h) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -858,6 +858,7 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        self.glass.move_to(self.shape(cx, self.rect), None)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

@@ -136,7 +136,17 @@ pub fn read_from(json: &str, repo: &str, arch: &str) -> Option<Release> {
         return None;
     }
     let assets = v.get("assets")?.as_array()?;
-    let candidates = [format!("smooth-v{version}-{arch}.exe"), format!("smooth-{arch}.exe"), format!("smooth-v{version}.exe"), "smooth.exe".to_string()];
+    let candidates = [
+        format!("SmootherUI-v{version}-{arch}.exe"),
+        format!("smoother-ui-v{version}-{arch}.exe"),
+        format!("SmootherUI-{arch}.exe"),
+        format!("smoother-ui-{arch}.exe"),
+        "smoother-ui.exe".to_string(),
+        format!("smooth-v{version}-{arch}.exe"),
+        format!("smooth-{arch}.exe"),
+        format!("smooth-v{version}.exe"),
+        "smooth.exe".to_string(),
+    ];
     let file = candidates.iter().find_map(|want| assets.iter().find(|a| text(a, "name").eq_ignore_ascii_case(want)))?;
     let asset = text(file, "name");
     let digest = text(file, "digest").to_ascii_lowercase();

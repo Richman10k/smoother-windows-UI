@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build a versioned, checksummed release of Smoother Windows UI (smooth.exe) locally.
+    Build a versioned, checksummed release of Smoother UI (smoother-ui.exe) locally.
 .EXAMPLE
     .\build-release.ps1 -Version "1.0.0-custom.2"
 .EXAMPLE
@@ -82,7 +82,7 @@ try {
             throw "cargo build failed for $triple. Ensure Visual Studio C++ Build Tools (and ARM64 tools for arm64) are installed."
         }
 
-        $builtExe = Join-Path $repoRoot "target\$triple\release\smooth.exe"
+        $builtExe = Join-Path $repoRoot "target\$triple\release\smoother-ui.exe"
         if (-not (Test-Path $builtExe)) {
             throw "Expected output binary not found at $builtExe"
         }
@@ -95,17 +95,17 @@ try {
             $reported = $proc.StandardOutput.ReadToEnd().Trim()
             $proc.WaitForExit()
             if ($proc.ExitCode -ne 0) {
-                throw "smooth.exe --version exited with code $($proc.ExitCode)"
+                throw "smoother-ui.exe --version exited with code $($proc.ExitCode)"
             }
-            $expected = "Smooth $buildVersion"
+            $expected = "Smoother UI $buildVersion"
             if ($reported -ne $expected) {
                 throw "Version mismatch: binary reported '$reported', expected '$expected'"
             }
             Write-Host "Verified binary version: $reported" -ForegroundColor Green
-            Copy-Item -Force $builtExe (Join-Path $distDir "smooth.exe")
+            Copy-Item -Force $builtExe (Join-Path $distDir "smoother-ui.exe")
         }
 
-        $artifactName = "smooth-v$buildVersion-$label.exe"
+        $artifactName = "SmootherUI-v$buildVersion-$label.exe"
         $artifactPath = Join-Path $distDir $artifactName
         Copy-Item -Force $builtExe $artifactPath
 
@@ -119,7 +119,7 @@ try {
     Write-Host "`nRelease artifacts ready in $distDir :" -ForegroundColor Green
     $checksumLines | ForEach-Object { Write-Host "  $_" }
     Write-Host "`nSafe side-by-side test command:" -ForegroundColor Yellow
-    Write-Host "  .\dist\smooth.exe --try"
+    Write-Host "  .\dist\smoother-ui.exe --try"
 } finally {
     Pop-Location
 }

@@ -8,8 +8,8 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassFinish, GlassStyle, GlassTune, Layer, Thumbs};
+use smooth_core::config::{Edge, Glass, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -125,7 +125,51 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    /// Hover drag handle above the centre of an island.
+    Grip(Island),
     Bar(Island),
+}
+
+const GRIP_W: f32 = 38.0;
+const GRIP_H: f32 = 12.0;
+
+struct Grip {
+    layer: Layer,
+    shown: Option<(Island, bool)>,
+    at: Option<(f32, f32)>,
+}
+
+impl Grip {
+    fn new(gfx: &Rc<Gfx>) -> Result<Grip> {
+        let layer = gfx.layer()?;
+        layer.visual.SetOpacity(0.0)?;
+        Ok(Grip { layer, shown: None, at: None })
+    }
+    fn paint(&self, st: &State, scale: f32, active: bool) -> Result<()> {
+        let c = st.pal;
+        let bg = if active {
+            if c.dark {
+                c.tint.0.mix(c.accent, 0.25).alpha(0.92)
+            } else {
+                c.raised.alpha(0.95)
+            }
+        } else if c.dark {
+            c.tint.0.alpha(0.84)
+        } else {
+            c.tint.0.alpha(0.90)
+        };
+        let border = if active { c.accent.alpha(0.75) } else { c.rim };
+        let dot = if active { c.text } else { c.dim };
+        self.layer.paint(GRIP_W, GRIP_H, scale, |p| {
+            let a = p.area();
+            let r = a.h / 2.0;
+            p.fill(a, r, bg);
+            p.stroke(a.inset(0.5, 0.5), (r - 0.5).max(0.0), 1.0, border);
+            for dx in [-6.5, 0.0, 6.5] {
+                p.circle(a.cx() + dx, a.cy(), 1.55, dot);
+            }
+        })
+    }
 }
 
 pub struct Overlay {
@@ -140,6 +184,8 @@ pub struct Overlay {
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
+    grip: Grip,
+    grip_island: Option<Island>,
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
@@ -193,10 +239,12 @@ impl Overlay {
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let grip = Grip::new(gfx)?;
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
+        root.Children()?.InsertAtTop(&grip.layer.visual)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
@@ -209,8 +257,10 @@ impl Overlay {
             _target: target,
             bars,
             panels,
+            grip,
+            grip_island: None,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::with_tune(gfx, Backdrop::Solid, scale, Self::shadow(st), Self::tune(st))?,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -242,11 +292,16 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
-        }
+        let base = if st.pal.dark { 1.0 } else { 0.55 };
+        (base * st.cfg.look.shadow).clamp(0.0, 1.8)
+    }
+    fn tune(st: &State) -> GlassTune {
+        let finish = match st.cfg.look.glass {
+            Glass::Liquid => GlassFinish::Liquid,
+            Glass::Crystal => GlassFinish::Crystal,
+            _ => GlassFinish::Frosted,
+        };
+        GlassTune { finish, vibrancy: st.cfg.look.vibrancy, rim_scale: st.cfg.look.rim }
     }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
@@ -271,10 +326,13 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::with_tune(&self.gfx, backdrop, self.scale, Self::shadow(st), Self::tune(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
+        }
+        if let Some((_, active)) = self.grip.shown {
+            let _ = self.grip.paint(st, self.scale, active);
         }
         self.target = None;
         Ok(())
@@ -453,6 +511,13 @@ impl Overlay {
         if self.cargo.is_none() {
             self.pictures(motion);
         }
+        if shown.panel.is_some() || shown.menu.is_some() || self.side != Side::Here {
+            self.set_grip(st, motion, None);
+        } else if let Some((i, _)) = shown.held {
+            self.set_grip(st, motion, Some((i, true)));
+        } else if let Some((i, active)) = self.grip.shown {
+            self.set_grip(st, motion, Some((i, active)));
+        }
         self.mask(st);
         Ok(())
     }
@@ -603,7 +668,13 @@ impl Overlay {
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius_for(st, &s.what, s.rect.h) * k) as i32));
+        }
+        if self.side == Side::Here {
+            if let Some(g) = self.grip_island.and_then(|i| self.grip_rect(st, i)) {
+                let r = px(g, k);
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, ((GRIP_H / 2.0) * k) as i32));
+            }
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
@@ -650,6 +721,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Grip(_) => None,
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -660,16 +732,78 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Grip(_) => return None,
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
+    }
+    /// Position of the hover three-dot drag sliver above the centre of a resting island.
+    pub fn grip_rect(&self, st: &State, i: Island) -> Option<Rect> {
+        let s = self.surface(Slot::Bar(i)).filter(|s| matches!(s.what, What::Island(_)))?;
+        let r = s.rect;
+        let y = match st.cfg.bar.edge {
+            Edge::Bottom => r.y - GRIP_H + 1.0,
+            Edge::Top => r.bottom() - 1.0,
+        };
+        Some(rect((r.cx() - GRIP_W / 2.0).round(), y.round(), GRIP_W, GRIP_H))
+    }
+    /// Show, reposition, or hide the hover three-dot drag handle above an island.
+    pub fn set_grip(&mut self, st: &State, motion: Motion, target: Option<(Island, bool)>) {
+        use smooth_compose::glass::{fade, scale};
+        use smooth_compose::parts::glide;
+        use windows_numerics::Vector3;
+
+        let target = target.filter(|(i, _)| self.side == Side::Here && self.grip_rect(st, *i).is_some());
+        let island = target.map(|(i, _)| i);
+        let mask_changed = self.grip_island != island;
+        self.grip_island = island;
+
+        match target {
+            Some((i, active)) => {
+                let Some(r) = self.grip_rect(st, i) else { return };
+                let p = px(r, self.scale);
+                let fresh = self.grip.shown.is_none();
+                let repaint = self.grip.shown.is_none_or(|(_, a)| a != active) || self.grip.layer.stale();
+                if repaint {
+                    let _ = self.grip.paint(st, self.scale, active);
+                }
+                let _ = self.grip.layer.visual.SetCenterPoint(Vector3 { X: p.w / 2.0, Y: p.h / 2.0, Z: 0.0 });
+                let spring = if fresh { None } else { motion.follow() };
+                if self.grip.at != Some((p.x, p.y)) || fresh {
+                    let _ = glide(&self.grip.layer.visual, p.x, p.y, spring);
+                    self.grip.at = Some((p.x, p.y));
+                }
+                if fresh {
+                    let _ = fade(&self.grip.layer.visual, Some(0.0), 1.0, motion.content_in(), Duration::ZERO);
+                    let _ = scale(&self.grip.layer.visual, Some(0.76), 1.0, motion.bounce(), Duration::ZERO);
+                }
+                self.grip.shown = Some((i, active));
+            }
+            None => {
+                if self.grip.shown.take().is_some() {
+                    let _ = fade(&self.grip.layer.visual, None, 0.0, motion.content_out(), Duration::ZERO);
+                    let _ = scale(&self.grip.layer.visual, None, 0.76, motion.retreat(), Duration::ZERO);
+                }
+            }
+        }
+        if mask_changed {
+            self.mask(st);
+        }
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
-        slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
+        slots.extend(open.into_iter().map(|b| Slot::Bar(b.0)));
+        if self.side == Side::Here {
+            if let Some(i) = self.grip_island {
+                if self.grip_rect(st, i).is_some_and(|r| r.contains(x, y)) {
+                    return Some((Slot::Grip(i), None));
+                }
+            }
+        }
+        slots.extend(rest.into_iter().map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
             let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
@@ -715,12 +849,13 @@ impl Overlay {
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
-        let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
+        let dy = if st.cfg.bar.edge == Edge::Bottom { 88.0 } else { -88.0 } * self.scale;
         // The pill alone comes out from below itself.
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
+        let leave_time = motion.leave_fade();
         for (i, s, c, on) in list {
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
@@ -734,13 +869,14 @@ impl Overlay {
                 let near = (1.0 - f / 600.0).max(0.0);
                 c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
             } else {
-                // The furthest go first, the last one is where the pointer was.
-                let after = motion.wave((last - f) * 0.4);
+                // Reset any hover lift so leaving bubbles glide down smoothly in a staggered wave.
+                let _ = s.glass.lift(0.0, motion.retreat());
+                let after = motion.wave((last - f) * 0.72);
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
+                c.leave(Away { x: pull * 0.35, y: dy, scale: 0.62 }, motion.sink(), after, leave_time)
             };
         }
-        longest + motion.popover()
+        longest + leave_time + Duration::from_millis(80)
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
@@ -755,6 +891,9 @@ impl Overlay {
             self.alone = alone;
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        if side != Side::Here {
+            self.set_grip(st, motion, None);
+        }
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));

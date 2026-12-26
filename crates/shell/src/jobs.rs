@@ -383,6 +383,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// Whether local Antigravity / Gemini data was found on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -418,9 +420,14 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, online: bool) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), antigravity: false, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        let (ag_detected, ag_plan) = antigravity_plan(cfg.gemini_daily_limit);
+        found.antigravity = ag_detected;
+        if cfg.antigravity {
+            all.extend(ag_plan);
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
@@ -432,12 +439,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, online: bool) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex, and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
@@ -459,6 +467,100 @@ fn fetched(url: &str) -> String {
 }
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
+}
+fn antigravity_roots() -> Vec<PathBuf> {
+    let mut roots = vec![];
+    if let Some(p) = std::env::var_os("ANTIGRAVITY_HOME").filter(|p| !p.is_empty()) {
+        roots.push(PathBuf::from(p));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
+        let base = PathBuf::from(profile).join(".gemini");
+        roots.push(base.join("antigravity"));
+        roots.push(base);
+    }
+    roots.push(data_dir());
+    roots
+}
+/// Read local Antigravity / Gemini usage data (read-only, zero network calls).
+/// Checks explicit quota JSON files first, then counts recent local Antigravity / Gemini sessions.
+fn antigravity_plan(daily_limit: u32) -> (bool, Option<Plan>) {
+    let roots = antigravity_roots();
+    let now = os::util::now();
+    // 1. Explicit quota JSON dropped by Antigravity, Gemini CLI, or a user script.
+    for root in &roots {
+        for name in ["antigravity.json", "usage.json", "quota.json", "gemini-usage.json"] {
+            let p = root.join(name);
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                let seen = age(&p).unwrap_or(now);
+                if let Some(plan) = usage::antigravity(&text, seen) {
+                    return (true, Some(plan));
+                }
+            }
+        }
+    }
+    // 2. Fall back to local Antigravity conversation transcripts and Gemini CLI chat logs.
+    let ag_dirs: Vec<PathBuf> = roots.iter().filter(|r| **r != data_dir() && r.is_dir()).cloned().collect();
+    if ag_dirs.is_empty() {
+        return (false, None);
+    }
+    let mut turns_5h: u32 = 0;
+    let mut turns_24h: u32 = 0;
+    let mut latest = now;
+    let cutoff_24h = now - 86_400;
+    let cutoff_5h = now - 5 * 3600;
+
+    for dir in &ag_dirs {
+        // Antigravity stores conversation transcripts under brain/<id>/.system_generated/logs/transcript.jsonl
+        let brain = dir.join("brain");
+        if let Ok(entries) = std::fs::read_dir(&brain) {
+            let mut logs: Vec<(i64, PathBuf)> = entries
+                .flatten()
+                .map(|e| e.path().join(".system_generated").join("logs").join("transcript.jsonl"))
+                .filter_map(|p| {
+                    let t = age(&p)?;
+                    (t >= cutoff_24h).then_some((t, p))
+                })
+                .collect();
+            logs.sort_by_key(|x| std::cmp::Reverse(x.0));
+            logs.truncate(60);
+            for (t, log) in logs {
+                latest = latest.max(t);
+                if let Ok(text) = std::fs::read_to_string(&log) {
+                    // Count assistant/model responses (one per turn).
+                    let n = text.lines().filter(|l| l.contains("\"role\":\"model\"") || l.contains("\"role\": \"model\"") || l.contains("\"type\":\"assistant\"")).count().max(1) as u32;
+                    turns_24h = turns_24h.saturating_add(n);
+                    if t >= cutoff_5h {
+                        turns_5h = turns_5h.saturating_add(n);
+                    }
+                }
+            }
+        }
+        // Gemini CLI stores session logs under tmp/<hash>/chats/session-*.json
+        let tmp = dir.join("tmp");
+        if let Ok(entries) = std::fs::read_dir(&tmp) {
+            for e in entries.flatten().take(20) {
+                let chats = e.path().join("chats");
+                if let Ok(files) = std::fs::read_dir(&chats) {
+                    for f in files.flatten().take(40) {
+                        let p = f.path();
+                        if p.extension().is_some_and(|ext| ext == "json") {
+                            if let Some(t) = age(&p).filter(|t| *t >= cutoff_24h) {
+                                latest = latest.max(t);
+                                if let Ok(text) = std::fs::read_to_string(&p) {
+                                    let n = text.matches("\"gemini\"").count().max(1) as u32;
+                                    turns_24h = turns_24h.saturating_add(n);
+                                    if t >= cutoff_5h {
+                                        turns_5h = turns_5h.saturating_add(n);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (true, Some(usage::antigravity_activity(turns_5h, turns_24h, daily_limit, now, latest)))
 }
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

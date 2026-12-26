@@ -183,7 +183,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
-/// Corner radius of the glass.
+/// Corner radius of the glass, scaled by the user's roundness setting.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) => (h / 2.0).min(24.0),
@@ -193,6 +193,10 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
+}
+
+pub fn radius_for(st: &State, w: &What, h: f32) -> f32 {
+    (radius(w, h) * st.cfg.look.roundness).clamp(4.0, h / 2.0)
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {

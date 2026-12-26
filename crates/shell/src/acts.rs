@@ -389,6 +389,12 @@ impl App {
                 }
             }
             Act::ColorPicker => {
+                self.picking_accent = false;
+                self.close(false);
+                crate::pick::colour(&self.link);
+            }
+            Act::PickAccent => {
+                self.picking_accent = true;
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
@@ -589,7 +595,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::AccentHex | Field::TintHex | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -599,6 +605,22 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::AccentHex => {
+                if t.is_empty() {
+                    self.set(|c| c.look.accent.clear());
+                } else if let Some(col) = smooth_core::color::Color::parse(&t) {
+                    let hex = col.hex();
+                    self.set(|c| c.look.accent = hex);
+                }
+            }
+            Field::TintHex => {
+                if t.is_empty() {
+                    self.set(|c| c.look.tint_color.clear());
+                } else if let Some(col) = smooth_core::color::Color::parse(&t) {
+                    let hex = col.hex();
+                    self.set(|c| c.look.tint_color = hex);
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
@@ -612,12 +634,21 @@ impl App {
     pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
-        let Some((c, x, y, taken)) = p else { return };
+        let Some((c, x, y, taken)) = p else {
+            self.picking_accent = false;
+            return;
+        };
         let hex = c.hex();
         if taken {
-            self.copy(&hex);
-            self.keep(StashKind::Text(hex.clone()));
-            self.say(tr("Copied"), &hex);
+            if std::mem::take(&mut self.picking_accent) {
+                self.set(|cfg| cfg.look.accent = hex.clone());
+                self.open(What::Settings(Page::Look), None, None);
+                self.say(tr("Accent updated"), &hex);
+            } else {
+                self.copy(&hex);
+                self.keep(StashKind::Text(hex.clone()));
+                self.say(tr("Copied"), &hex);
+            }
         } else {
             self.cursor_tip(hex, x, y);
         }

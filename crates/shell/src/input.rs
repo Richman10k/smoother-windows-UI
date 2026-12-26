@@ -45,7 +45,6 @@ pub enum Grab {
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
-const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -138,15 +137,6 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
-                        let i = *i;
-                        let place = *place;
-                        self.hide_tip();
-                        self.squeeze(n, Slot::Bar(i), false);
-                        self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
-                    }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
@@ -227,6 +217,20 @@ impl App {
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let grip = if self.shown.panel.is_some() || self.shown.menu.is_some() {
+            None
+        } else if let Grab::Island(i) = self.grab {
+            Some((i, true))
+        } else {
+            match hit {
+                Some((_, Slot::Grip(i), _)) => Some((i, true)),
+                Some((_, Slot::Bar(i), _)) => Some((i, false)),
+                _ => None,
+            }
+        };
+        for (idx, s) in self.screens.iter_mut().enumerate() {
+            s.set_grip(&self.st, self.motion, if idx == n { grip } else { None });
+        }
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -238,8 +242,11 @@ impl App {
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
-                if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(&self.st, i, false, self.motion);
+                let same_island = matches!((slot, hit), (Slot::Bar(a) | Slot::Grip(a), Some((nw, Slot::Bar(b) | Slot::Grip(b), _))) if nw == w && a == b);
+                if !same_island {
+                    if let Slot::Bar(i) | Slot::Grip(i) = slot {
+                        self.screens[k].lift(&self.st, i, false, self.motion);
+                    }
                 }
                 if slot == Slot::Bar(Island::Apps) {
                     self.screens[k].magnify(None, self.motion);
@@ -248,7 +255,7 @@ impl App {
         }
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
-            if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
+            if let (Slot::Bar(i) | Slot::Grip(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
@@ -354,6 +361,16 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if let Slot::Grip(i) = slot {
+            if button == Button::Left && self.shown.panel.is_none() {
+                win::capture(Some(h));
+                self.grab = Grab::Island(i);
+                self.drag_island(n, i, x);
+            } else if button == Button::Right {
+                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            }
+            return;
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -474,6 +491,9 @@ impl App {
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+                for s in &mut self.screens {
+                    s.set_grip(&self.st, self.motion, None);
+                }
             }
             Grab::Window => self.drop_window(),
             _ => {}
@@ -502,6 +522,9 @@ impl App {
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+                for s in &mut self.screens {
+                    s.set_grip(&self.st, self.motion, None);
+                }
             }
             Grab::Window => {
                 self.shown.cargo = None;
@@ -545,7 +568,23 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Tint => self.set(|c| c.look.tint = 0.10 + 0.85 * v),
+            Slide::Vibrancy => self.set(|c| c.look.vibrancy = 0.5 + 1.7 * v),
+            Slide::Rim => self.set(|c| c.look.rim = 2.0 * v),
+            Slide::Roundness => self.set(|c| c.look.roundness = 0.35 + 1.0 * v),
+            Slide::Shadow => self.set(|c| c.look.shadow = 1.8 * v),
+            Slide::AccentR | Slide::AccentG | Slide::AccentB => {
+                let mut col = smooth_core::color::Color::parse(&self.st.cfg.look.accent).unwrap_or(self.st.pal.accent);
+                match s {
+                    Slide::AccentR => col.r = v,
+                    Slide::AccentG => col.g = v,
+                    Slide::AccentB => col.b = v,
+                    _ => {}
+                }
+                let hex = col.hex();
+                self.st.drafts.insert(Field::AccentHex, TextBox::new(&hex));
+                self.set(|c| c.look.accent = hex);
+            }
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

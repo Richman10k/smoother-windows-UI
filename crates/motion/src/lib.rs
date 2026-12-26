@@ -197,9 +197,13 @@ impl Motion {
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
     }
-    /// Going back over it.
+    /// Going back over the edge: silky smooth tuck-away matching the bubbly emerge.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(14.5, 0.90)
+    }
+    /// Fade-out duration while bubbles smoothly tuck away over the edge.
+    pub fn leave_fade(&self) -> Duration {
+        self.time(310.0)
     }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {

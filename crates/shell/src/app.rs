@@ -223,6 +223,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// True while the screen colour picker is choosing a new accent colour.
+    pub picking_accent: bool,
     quit: bool,
 }
 
@@ -316,6 +318,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            picking_accent: false,
             quit: false,
         };
         a.tidy();
@@ -1173,14 +1176,17 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let tint_color = Color::parse(&cfg.look.tint_color);
+        let liquid = cfg.look.glass == Glass::Liquid;
+        let crystal = cfg.look.glass == Glass::Crystal;
+        self.st.pal = Palette::with_options(dark, accent, cfg.look.tint, tint_color, cfg.look.rim, liquid, crystal);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+        self.st.cfg.look.glass == Glass::Wallpaper || (matches!(self.st.cfg.look.glass, Glass::Live | Glass::Liquid | Glass::Crystal) && !util::win11())
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
@@ -1689,7 +1695,8 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::AccentHex, &c.look.accent), (Field::TintHex, &c.look.tint_color), (Field::Github, &c.feeds.github)]
+                {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1972,8 +1979,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("Smoother UI is now {}").replace("{}", &own), tr("Click to see what is new")),
+            Some(News::Failed(v)) => self.say_update(&tr("Smoother UI {} did not start").replace("{}", &v), &tr("Smoother UI is {} again").replace("{}", &own)),
             None => {}
         }
     }
@@ -2018,7 +2025,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&tr("Smoother UI {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.
@@ -2055,6 +2062,12 @@ impl App {
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
+            }
+            if was.look.accent != now.look.accent && self.st.field != Some(Field::AccentHex) {
+                self.st.drafts.insert(Field::AccentHex, TextBox::new(&now.look.accent));
+            }
+            if was.look.tint_color != now.look.tint_color && self.st.field != Some(Field::TintHex) {
+                self.st.drafts.insert(Field::TintHex, TextBox::new(&now.look.tint_color));
             }
             self.look();
             if was.look.glass != now.look.glass {

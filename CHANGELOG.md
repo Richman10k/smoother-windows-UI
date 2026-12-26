@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.1
+
+### New & Improved
+
+- **Smooth auto-hide closing animation:** When a window covers the bar or the cursor leaves, bubbles now slide away smoothly in a staggered bubbly wave with a soft ease-in fade instead of vanishing abruptly.
+- **Hover three-dot drag handle on every island:** Hovering any island (including Apps, Pill, Status, AI limits, Disk, Memory, and any future islands) reveals a sleek centered three-dot grip sliver (`• • •`) at the top edge. Grab and drag the handle to reorder any bubble while keeping app icons inside the Apps island individually draggable.
+- **Rebranded to Smoother UI** across the UI, binary (`smoother-ui.exe`), release artifacts (`SmootherUI-v1.0.1-x64.exe` / `SmootherUI-v1.0.1-arm64.exe`), and Windows metadata (retaining full upstream credit to `fursonek/smooth`).
+- **Windows 11 Start Logo:** Replaced the four-drop Start button icon with the crisp four-pane Windows 11 logo.
+- **Antigravity (Gemini) AI Usage Limits:** Added Antigravity / Gemini usage limit tracking in *Settings → AI limits* and on the AI limits island alongside T3 Code, Claude Code, and Codex (100% local read-only with configurable daily Gemini budget and explicit quota JSON support).
+- **Expanded Appearance & Liquid/Crystal Glass Customization:**
+  - Added **Liquid** and **Crystal** glass surface finishes alongside Frosted, Wallpaper, and Solid.
+  - Added **Tint opacity** (`10%–95%`), **Vibrancy**, **Glass rim**, **Corner roundness**, and **Shadow depth** sliders.
+  - Added **Glass tint colour** presets and custom `#rrggbb` tint hex input.
+  - Added expanded **Accent** palette, live **RGB colour mixer** sliders (Red / Green / Blue), custom `#rrggbb` accent hex input, one-click screen **Eyedropper**, and **Reset appearance**.
+
 ## 1.0.0-custom.1
 
 ### Security & Compatibility

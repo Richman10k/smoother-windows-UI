@@ -199,27 +199,56 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
-            l.toggle(tr("Restart after a crash"), tr("Automatically relaunch if Smooth exits unexpectedly"), cfg.general.auto_restart, |c| c.general.auto_restart ^= true);
+            l.toggle(tr("Restart after a crash"), tr("Automatically relaunch if Smoother UI exits unexpectedly"), cfg.general.auto_restart, |c| c.general.auto_restart ^= true);
         }
         Page::Look => {
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
-                tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                tr("Glass style"),
+                tr("Frosted, Liquid & Crystal blur live behind windows"),
+                picks!(cfg.look.glass, look.glass;
+                    tr("Frosted") => Glass::Live,
+                    tr("Liquid") => Glass::Liquid,
+                    tr("Crystal") => Glass::Crystal,
+                    tr("Wallpaper") => Glass::Wallpaper,
+                    tr("Solid") => Glass::Solid,
+                ),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
-            }
+            slider_row(l, tr("Tint opacity"), tr("How clear or solid the glass surface feels"), (cfg.look.tint - 0.10) / 0.85, &format!("{}%", (cfg.look.tint * 100.0).round() as i32), Slide::Tint);
+            slider_row(
+                l,
+                tr("Vibrancy"),
+                tr("Colour saturation shining through live glass"),
+                (cfg.look.vibrancy - 0.5) / 1.7,
+                &format!("{}%", (cfg.look.vibrancy * 100.0).round() as i32),
+                Slide::Vibrancy,
+            );
+            slider_row(l, tr("Glass rim"), tr("Brightness of the specular edge highlight"), cfg.look.rim / 2.0, &format!("{}%", (cfg.look.rim * 100.0).round() as i32), Slide::Rim);
+            slider_row(
+                l,
+                tr("Corner roundness"),
+                tr("Adjusts pill and panel corner curves"),
+                (cfg.look.roundness - 0.35) / 1.0,
+                &format!("{}%", (cfg.look.roundness * 100.0).round() as i32),
+                Slide::Roundness,
+            );
+            slider_row(l, tr("Shadow depth"), tr("Soft elevation shadow beneath islands and panels"), cfg.look.shadow / 1.8, &format!("{}%", (cfg.look.shadow * 100.0).round() as i32), Slide::Shadow);
+            l.section(tr("Glass tint"));
+            tint_swatches(l);
+            l.field(tr("Custom tint hex"), tr("Leave empty to follow your accent hue"), Field::TintHex, "#0ea5e9");
+            l.section(tr("Accent & RGB"));
             accent(l);
+            rgb_mixer(l);
+            l.field(tr("Custom accent hex"), tr("Type any #rrggbb colour or leave empty for automatic"), Field::AccentHex, "#7aa2f7");
+            l.button(tr("Eyedropper"), tr("Pick an accent colour straight from anywhere on screen"), tr("Pick colour"), Act::PickAccent);
+            l.section(tr("Typography & motion"));
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
-            l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
+            l.button(tr("Reset appearance"), tr("Restore default glass, tint, accent and motion settings"), tr("Reset"), Act::Set(Rc::new(|c| c.look = Look::default())));
             if !st.look.animations {
                 l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
             }
@@ -247,7 +276,7 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
+            l.note(tr("Hover any island and drag its top three-dot handle to arrange it."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
@@ -370,6 +399,19 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.toggle(
+                "Antigravity (Gemini)",
+                if st.found.antigravity { tr("Found local Antigravity & Gemini usage data") } else { tr("Reads local Antigravity & Gemini usage files") },
+                cfg.ai.antigravity,
+                |c| c.ai.antigravity ^= true,
+            );
+            if cfg.ai.antigravity {
+                l.pick(
+                    tr("Daily Gemini budget"),
+                    tr("Used when estimating local Antigravity & Gemini activity"),
+                    picks!(cfg.ai.gemini_daily_limit, ai.gemini_daily_limit; "250" => 250, "500" => 500, "1000" => 1000, "2500" => 2500, "5000" => 5000),
+                );
+            }
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
@@ -456,7 +498,7 @@ fn rows(l: &mut List, p: Page) {
             let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("Smoother UI {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
@@ -472,16 +514,62 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
+fn slider_row(l: &mut List, title: &str, sub: &str, v: f32, readout: &str, slide: Slide) {
+    if let Some(q) = l.row(title, sub, 240.0) {
+        let slider = rect(q.right() - 234.0, q.cy() - 14.0, 174.0, 28.0);
+        l.ui.slider(slider, v, None, title, slide);
+        let col = l.ui.c.dim;
+        l.ui.right(readout, rect(q.right() - 54.0, q.y, 54.0, q.h), 12.5, 600, col);
+    }
+}
+
+fn tint_swatches(l: &mut List) {
+    let st = l.ui.st;
+    let cur = st.cfg.look.tint_color.clone();
+    let choices = [
+        ("", tr("Automatic")),
+        ("#1e293b", tr("Slate")),
+        ("#0ea5e9", tr("Ocean")),
+        ("#14b8a6", tr("Aurora")),
+        ("#8b5cf6", tr("Amethyst")),
+        ("#f43f5e", tr("Rose")),
+        ("#f59e0b", tr("Amber")),
+        ("#10b981", tr("Emerald")),
+        ("#0f172a", tr("Midnight")),
+        ("#e2e8f0", tr("Frost")),
+    ];
+    let width = choices.len() as f32 * 30.0;
+    let Some(q) = l.row(tr("Tint colour"), tr("Tint hue blended into the glass"), width) else { return };
+    let c = l.ui.c;
+    let mut x = q.right();
+    for (hex, label) in choices.iter().rev() {
+        let r = rect(x - 27.0, q.cy() - 13.0, 25.0, 25.0);
+        x -= 30.0;
+        let col = smooth_core::color::Color::parse(hex).unwrap_or(st.pal.accent);
+        l.ui.p.circle(r.cx(), r.cy(), 9.8, col);
+        if hex.is_empty() {
+            l.ui.center("A", r, 10.5, 600, smooth_core::color::rgb(0x101014));
+        }
+        let selected = if hex.is_empty() { cur.is_empty() } else { cur.eq_ignore_ascii_case(hex) };
+        if selected {
+            l.ui.p.ring(r.cx(), r.cy(), 12.2, 1.8, 1.0, c.text, c.text);
+        }
+        let v = (*hex).to_string();
+        l.ui.spot(r, label, 12.5, Act::Set(Rc::new(move |c| c.look.tint_color = v.clone()))).role = Role::Radio(selected);
+    }
+}
+
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
+    let choices = ["", "windows", "#7aa2f7", "#38bdf8", "#2dd4bf", "#4ade80", "#a3e635", "#facc15", "#fb923c", "#fb7185", "#f472b6", "#a78bfa"];
+    let width = choices.len() as f32 * 28.0;
+    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), width) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
-        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
-        x -= 31.0;
+        let r = rect(x - 26.0, q.cy() - 13.0, 24.0, 24.0);
+        x -= 28.0;
         let letter = match *hex {
             "" => "A",
             "windows" => "W",
@@ -489,12 +577,13 @@ fn accent(l: &mut List) {
         };
         let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
         let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        l.ui.p.circle(r.cx(), r.cy(), 9.5, col);
         if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            l.ui.center(letter, r, 10.5, 600, smooth_core::color::rgb(0x101014));
         }
-        if *hex == cur {
-            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        let selected = if hex.is_empty() { cur.is_empty() } else { cur.eq_ignore_ascii_case(hex) };
+        if selected {
+            l.ui.p.ring(r.cx(), r.cy(), 11.8, 1.8, 1.0, c.text, c.text);
         }
         let v = hex.to_string();
         let name = match *hex {
@@ -502,7 +591,40 @@ fn accent(l: &mut List) {
             "windows" => tr("As in Windows"),
             _ => hex,
         };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        l.ui.spot(r, name, 12.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(selected);
+    }
+}
+
+fn rgb_mixer(l: &mut List) {
+    let st = l.ui.st;
+    let col = smooth_core::color::Color::parse(&st.cfg.look.accent).unwrap_or(st.pal.accent);
+    let hex = col.hex();
+    let r = l.a.cut_top(134.0).inset(0.0, 3.0);
+    if l.dry {
+        return;
+    }
+    let c = l.ui.c;
+    l.ui.p.fill(r, ROW_RADIUS, c.card);
+    let mut q = r.inset(ROW_PAD, 10.0);
+    let mut head = q.cut_top(26.0);
+    let swatch = head.cut_right(82.0);
+    l.ui.p.fill(swatch, 9.0, col);
+    let on_col = if col.contrast(smooth_core::color::rgb(0x101014)) >= col.contrast(smooth_core::color::Color::WHITE) { smooth_core::color::rgb(0x101014) } else { smooth_core::color::Color::WHITE };
+    l.ui.center(&hex, swatch, 11.5, 600, on_col);
+    l.ui.text(tr("RGB colour mixer"), head, 13.5, 600, c.text);
+    q.cut_top(6.0);
+    for (name, val, tint, slide) in [
+        (tr("Red"), col.r, smooth_core::color::rgb(0xef4444), Slide::AccentR),
+        (tr("Green"), col.g, smooth_core::color::rgb(0x22c55e), Slide::AccentG),
+        (tr("Blue"), col.b, smooth_core::color::rgb(0x3b82f6), Slide::AccentB),
+    ] {
+        let mut line = q.cut_top(26.0);
+        l.ui.text(name, line.cut_left(64.0), 12.5, 400, c.dim);
+        let num = format!("{}", (val.clamp(0.0, 1.0) * 255.0).round() as u8);
+        l.ui.right(&num, line.cut_right(38.0), 12.5, 600, c.text);
+        line.cut_right(8.0);
+        let bar = rect(line.x, line.cy() - 9.0, line.w, 18.0);
+        l.ui.tinted_slider(bar, val, tint, name, slide);
     }
 }
 

@@ -12,13 +12,13 @@ fn main() {
         .set_manifest_file("res/smooth.manifest")
         .set_version_info(winresource::VersionInfo::FILEVERSION, numeric_ver)
         .set_version_info(winresource::VersionInfo::PRODUCTVERSION, numeric_ver)
-        .set("ProductName", "Smoother Windows UI")
-        .set("FileDescription", "Smoother Windows UI — Native Windows 11 Glass Shell")
+        .set("ProductName", "Smoother UI")
+        .set("FileDescription", "Smoother UI — Native Windows 11 Glass Shell")
         .set("CompanyName", "Richman10k")
         .set("FileVersion", ver_str)
         .set("ProductVersion", ver_str)
-        .set("OriginalFilename", "smooth.exe")
-        .set("InternalName", "smooth")
+        .set("OriginalFilename", "smoother-ui.exe")
+        .set("InternalName", "smoother-ui")
         .set("LegalCopyright", "Richman10k & Smooth contributors (GPL-3.0)");
     if let Err(e) = r.compile() {
         // The program works without it, for those who build without the resource compiler.

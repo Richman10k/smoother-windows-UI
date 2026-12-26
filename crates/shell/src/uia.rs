@@ -81,6 +81,7 @@ fn surface_no(s: Slot) -> usize {
         Slot::Sheet => 2,
         Slot::Pop => 3,
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+        Slot::Grip(i) => 20 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {

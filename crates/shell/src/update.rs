@@ -112,15 +112,17 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         f.sync_all()
     };
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    write().map_err(|e| format!("{} {e}", tr("Smoother UI cannot change its own file:")))?;
+    let expected_new = format!("{} {}", smooth_core::APP, r.version);
+    let expected_legacy = format!("Smooth {}", r.version);
+    if !matches!(says(&new).as_deref(), Some(s) if s == expected_new || s == expected_legacy) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
     make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    swapped.map_err(|e| format!("{} {e}", tr("Smoother UI cannot change its own file:")))?;
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.spawn().map(drop).map_err(|e| {

@@ -107,6 +107,13 @@ fn plan_limits() {
         ],
         |t| drop(usage::codex(t, 0)),
     );
+    feed(
+        &[
+            r#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.62,"resetTime":"2026-12-25T00:00:00Z"}]}"#,
+            r#"{"rate_limits":{"five_hour":{"used_percent":42.5,"resets_in_seconds":900},"daily":{"used":250,"limit":1000}}}"#,
+        ],
+        |t| usage::antigravity(t, 1_782_290_000).into_iter().for_each(look),
+    );
 }
 
 #[test]
@@ -123,7 +130,7 @@ fn typed_text() {
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {
         let c = config::Config::parse(t);
-        assert!(c.bar.order.contains(&config::Island::Apps) && (0.3..=0.95).contains(&c.look.tint));
+        assert!(c.bar.order.contains(&config::Island::Apps) && (0.10..=0.95).contains(&c.look.tint));
     });
 }
 

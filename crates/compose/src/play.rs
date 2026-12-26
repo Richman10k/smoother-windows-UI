@@ -50,13 +50,27 @@ impl Carrier {
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
-    /// Go there and disappear.
+    /// Smoothly glide over the edge, shrink, and fade out as it tucks away.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
         go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
         go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
         scale(&self.visual, None, to.scale, on, after)?;
-        fade(&self.visual, None, 0.0, time, after)
+        if time.is_zero() {
+            return fade(&self.visual, None, 0.0, Duration::ZERO, Duration::ZERO);
+        }
+        // Stay visible during the first third of the slide-out, then melt away smoothly as it passes the edge.
+        let c = self.visual.Compositor()?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        let ease_in = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.42, Y: 0.0 }, Vector2 { X: 0.85, Y: 1.0 })?;
+        a.InsertKeyFrame(0.32, 0.92)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease_in)?;
+        a.SetDuration(span(time))?;
+        if !after.is_zero() {
+            a.SetDelayTime(span(after))?;
+            a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        }
+        self.visual.StartAnimation(h!("Opacity"), &a)
     }
 }
 

@@ -85,7 +85,7 @@ impl Plan {
     }
 }
 
-/// Where each account is shown. Unless told otherwise, the first account of each of the first three
+/// Where each account is shown. Unless told otherwise, the first account of each of the first four
 /// services is on the bar.
 pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
     let mut makers: Vec<&str> = vec![];
@@ -96,7 +96,7 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
             if first {
                 makers.push(&p.maker);
             }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel })
+            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 4 { Seat::Bar } else { Seat::Panel })
         })
         .collect()
 }
@@ -231,6 +231,8 @@ pub fn t3(json: &str) -> Option<Plan> {
     let maker = match driver {
         "claudeAgent" => "Claude".into(),
         "opencode" => "OpenCode".into(),
+        "gemini" | "geminiCli" => "Gemini".into(),
+        "antigravity" => "Antigravity".into(),
         d => crate::i18n::capital(d),
     };
     let id = match instance {
@@ -249,6 +251,76 @@ pub fn t3(json: &str) -> Option<Plan> {
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
     })
+}
+
+/// Quota JSON written by Antigravity or Gemini CLI / companion tools.
+/// Supports `windows`, `usageLimits.windows`, `quotas`/`buckets` (with `remainingFraction` or
+/// `usedPercent`), and `rate_limits` objects.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let mut windows = vec![];
+    let parse_win = |w: &Value, default_len: i64| -> Option<Window> {
+        let label = w.get("label").or_else(|| w.get("modelId")).or_else(|| w.get("model")).and_then(Value::as_str).unwrap_or_default();
+        let label = if ["", "Session", "Daily", "Weekly", "Monthly", "Overall"].contains(&label) { String::new() } else { label.into() };
+        let used = num(w, &["usedPercent", "used_percent", "used_percentage"])
+            .or_else(|| num(w, &["remainingFraction", "remaining_fraction"]).map(|f| (1.0 - f) * 100.0))
+            .or_else(|| {
+                let u = num(w, &["used"])?;
+                let of = num(w, &["of", "limit", "total"]).filter(|o| *o > 0.0)?;
+                Some(u / of * 100.0)
+            })?
+            .clamp(0.0, 100.0) as f32;
+        let resets_at = w
+            .get("resetsAt")
+            .or_else(|| w.get("resets_at"))
+            .or_else(|| w.get("resetTime"))
+            .or_else(|| w.get("reset_time"))
+            .and_then(moment)
+            .or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t)))
+            .unwrap_or(0);
+        let len = num(w, &["windowDurationMins", "window_minutes", "minutes"]).map(|m| length(Some(m))).unwrap_or(default_len);
+        Some(Window { label, used, resets_at, length: len })
+    };
+
+    if let Some(arr) = v.pointer("/usageLimits/windows").or_else(|| v.get("windows")).or_else(|| v.get("quotas")).or_else(|| v.get("buckets")).and_then(Value::as_array) {
+        for w in arr {
+            if let Some(win) = parse_win(w, DAY) {
+                windows.push(win);
+            }
+        }
+    } else if let Some(limits) = v.get("rate_limits").or_else(|| v.get("limits")).and_then(Value::as_object) {
+        for (k, default_len) in [("five_hour", 5 * 3600), ("primary", 5 * 3600), ("daily", DAY), ("day", DAY), ("secondary", 7 * DAY), ("seven_day", 7 * DAY)] {
+            if let Some(w) = limits.get(k) {
+                if let Some(win) = parse_win(w, default_len) {
+                    windows.push(win);
+                }
+            }
+        }
+    }
+    if windows.is_empty() {
+        return None;
+    }
+    let seen = v.pointer("/usageLimits/checkedAt").or_else(|| v.get("checkedAt")).or_else(|| v.get("seen")).or_else(|| v.get("timestamp")).and_then(moment).unwrap_or(seen);
+    let name = v.get("name").or_else(|| v.get("displayName")).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("Antigravity");
+    Some(Plan { id: "antigravity".into(), name: name.into(), maker: "Gemini".into(), windows, seen, spare: 0 })
+}
+
+/// Build an Antigravity / Gemini usage plan from local session turn counts when no explicit quota file is present.
+pub fn antigravity_activity(turns_5h: u32, turns_24h: u32, daily_limit: u32, now: i64, seen: i64) -> Plan {
+    let daily = daily_limit.clamp(50, 50_000) as f32;
+    let session = (daily * 0.25).max(25.0);
+    let used_5h = (turns_5h as f32 / session * 100.0).clamp(0.0, 100.0);
+    let used_24h = (turns_24h as f32 / daily * 100.0).clamp(0.0, 100.0);
+    let resets_5h = if turns_5h > 0 { seen.max(now - 5 * 3600) + 5 * 3600 } else { 0 };
+    let resets_24h = if turns_24h > 0 { ((now / DAY) + 1) * DAY } else { 0 };
+    Plan {
+        id: "antigravity".into(),
+        name: "Antigravity".into(),
+        maker: "Gemini".into(),
+        windows: vec![Window { label: "5h".into(), used: used_5h, resets_at: resets_5h, length: 5 * 3600 }, Window { label: "24h".into(), used: used_24h, resets_at: resets_24h, length: DAY }],
+        seen,
+        spare: 0,
+    }
 }
 
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
@@ -377,11 +449,31 @@ mod tests {
     #[test]
     fn one_account_of_each_service_is_on_the_bar() {
         let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
-        let all = [p("a", "A"), p("a2", "A"), p("b", "B"), p("c", "C"), p("d", "D")];
+        let all = [p("a", "A"), p("a2", "A"), p("b", "B"), p("c", "C"), p("d", "D"), p("e", "E")];
         let mut cfg = Ai::default();
-        assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
+        assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Bar, Seat::Panel]);
         cfg.accounts = [("a".to_string(), Seat::Hidden), ("a2".to_string(), Seat::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Seat::Hidden, Seat::Bar]);
+    }
+    #[test]
+    fn reads_antigravity_quota_json() {
+        let buckets = r#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.62,"resetTime":"1970-01-02T00:00:00Z"}]}"#;
+        let p = antigravity(buckets, 500).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str()), ("antigravity", "Antigravity", "Gemini"));
+        assert!((p.windows[0].used - 38.0).abs() < 0.01);
+        assert_eq!(p.windows[0].resets_at, DAY);
+        let limits = r#"{"rate_limits":{"five_hour":{"used_percent":42.5,"resets_in_seconds":900},"daily":{"used":250,"limit":1000}}}"#;
+        let p2 = antigravity(limits, 1000).unwrap();
+        assert_eq!(p2.windows.len(), 2);
+        assert_eq!((p2.windows[0].used, p2.windows[0].resets_at, p2.windows[1].used), (42.5, 1900, 25.0));
+        assert_eq!(antigravity("{}", 0), None);
+    }
+    #[test]
+    fn builds_antigravity_activity_plan() {
+        let p = antigravity_activity(50, 200, 1000, 10_000, 9_900);
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str()), ("antigravity", "Antigravity", "Gemini"));
+        assert!((p.windows[0].used - 20.0).abs() < 0.01);
+        assert!((p.windows[1].used - 20.0).abs() < 0.01);
     }
     #[test]
     fn predicts() {

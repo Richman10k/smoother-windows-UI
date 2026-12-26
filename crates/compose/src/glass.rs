@@ -37,14 +37,42 @@ pub enum Backdrop {
     Solid,
 }
 
+/// Surface finish for glass visuals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassFinish {
+    #[default]
+    Frosted,
+    Liquid,
+    Crystal,
+}
+
+/// Visual tuning knobs for glass surfaces.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassTune {
+    pub finish: GlassFinish,
+    pub vibrancy: f32,
+    pub rim_scale: f32,
+}
+
+impl Default for GlassTune {
+    fn default() -> Self {
+        Self { finish: GlassFinish::Frosted, vibrancy: 1.0, rim_scale: 1.0 }
+    }
+}
+
 pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    pub shadow_visible: bool,
+    pub tune: GlassTune,
 }
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+        Self::with_tune(gfx, backdrop, scale, strength, GlassTune::default())
+    }
+    pub fn with_tune(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, tune: GlassTune) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
@@ -55,7 +83,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_visible: strength > 0.01, tune })
     }
 }
 
@@ -206,9 +234,33 @@ impl Glass {
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
+                    // Raw blur washes colours out; put some life back, amplified for Liquid & Crystal finishes.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let base = match s.tune.finish {
+                        GlassFinish::Frosted => {
+                            if p.dark {
+                                1.55
+                            } else {
+                                1.35
+                            }
+                        }
+                        GlassFinish::Liquid => {
+                            if p.dark {
+                                1.85
+                            } else {
+                                1.60
+                            }
+                        }
+                        GlassFinish::Crystal => {
+                            if p.dark {
+                                2.05
+                            } else {
+                                1.75
+                            }
+                        }
+                    };
+                    let sat = (base * s.tune.vibrancy.clamp(0.5, 2.2)).clamp(0.4, 3.2);
+                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, sat);
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
@@ -243,17 +295,52 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        match s.tune.finish {
+            GlassFinish::Liquid => {
+                let top = p.tint.0.mix(Color::WHITE, if p.dark { 0.14 } else { 0.28 }).alpha((p.tint.0.a + if p.dark { 0.05 } else { 0.04 }).min(0.97));
+                let bot = p.tint.1.mix(p.accent, if p.dark { 0.09 } else { 0.06 });
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(top))?)?;
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.36, ui_color(p.tint.0))?)?;
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(bot))?)?;
+            }
+            GlassFinish::Crystal => {
+                let sheen = p.tint.0.mix(Color::WHITE, if p.dark { 0.22 } else { 0.34 }).alpha((p.tint.0.a + 0.03).min(0.95));
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(sheen))?)?;
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.22, ui_color(p.tint.0))?)?;
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+            }
+            GlassFinish::Frosted => {
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
+                tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+            }
+        }
         self.tint.SetBrush(&tint)?;
 
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        match s.tune.finish {
+            GlassFinish::Liquid | GlassFinish::Crystal => {
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.45, ui_color(p.rim.alpha(p.rim.a * 0.28)))?)?;
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.62)))?)?;
+            }
+            GlassFinish::Frosted => {
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+                rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+            }
+        }
+        let shape = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        let thickness = match s.tune.finish {
+            GlassFinish::Liquid => 1.35,
+            GlassFinish::Crystal => 1.15,
+            GlassFinish::Frosted => 1.0,
+        };
+        shape.SetStrokeThickness(thickness)?;
+        shape.SetStrokeBrush(&rim)?;
+        self.rim.SetIsVisible(s.tune.rim_scale > 0.01)?;
 
+        self.shadow.SetIsVisible(s.shadow_visible)?;
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;

@@ -291,6 +291,18 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.glow = None;
         s.value = v;
     }
+    /// A slider filled with a custom colour (e.g. R / G / B channels).
+    pub fn tinted_slider(&mut self, r: Rect, value: f32, fill_color: Color, label: &str, slide: Slide) {
+        let v = value.clamp(0.0, 1.0);
+        let q = r.h / 2.0;
+        self.p.fill(r, q, self.c.track);
+        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
+        self.p.fill(fill, q, fill_color);
+        let s = self.spot(r, label, q, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
@@ -400,19 +412,27 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Crisp four-pane Windows 11 logo for the Start / main menu button.
+pub fn windows_logo(p: &Painter, r: Rect) {
+    let size = r.w.min(r.h) * 0.78;
+    let gap = (size * 0.09).max(1.5);
+    let pane = (size - gap) / 2.0;
+    let x0 = r.cx() - size / 2.0;
+    let y0 = r.cy() - size / 2.0;
+    let rad = (pane * 0.10).clamp(0.8, 2.0);
+    let panes =
+        [(0.0, 0.0, smooth_core::color::rgb(0x4cc2ff)), (1.0, 0.0, smooth_core::color::rgb(0x28a8f4)), (0.0, 1.0, smooth_core::color::rgb(0x1b95e8)), (1.0, 1.0, smooth_core::color::rgb(0x0078d4))];
+    for (ix, iy, col) in panes {
+        p.fill(rect(x0 + ix * (pane + gap), y0 + iy * (pane + gap), pane, pane), rad, col);
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
-            }
-        }
+        Drawn::Mark => windows_logo(p, r),
     }
 }
 

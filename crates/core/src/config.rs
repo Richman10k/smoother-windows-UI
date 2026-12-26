@@ -49,7 +49,7 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Liquid, Crystal, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -157,10 +157,20 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.10 (crystal clear) – 0.95 (nearly solid).
     pub tint: f32,
-    /// `#rrggbb`; empty follows the wallpaper.
+    /// `#rrggbb`; empty follows the accent hue.
+    pub tint_color: String,
+    /// `#rrggbb` or `"windows"`; empty follows the wallpaper.
     pub accent: String,
+    /// Backdrop colour vibrancy multiplier (0.5 – 2.2).
+    pub vibrancy: f32,
+    /// Specular glass rim strength (0.0 – 2.0).
+    pub rim: f32,
+    /// Corner roundness multiplier (0.35 – 1.35).
+    pub roundness: f32,
+    /// Drop shadow depth multiplier (0.0 – 1.8).
+    pub shadow: f32,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
@@ -280,6 +290,10 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Read local Antigravity / Gemini usage data.
+    pub antigravity: bool,
+    /// Daily prompt budget used to estimate local Antigravity / Gemini usage when no quota file exists.
+    pub gemini_daily_limit: u32,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -315,7 +329,12 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            tint_color: String::new(),
             accent: String::new(),
+            vibrancy: 1.0,
+            rim: 1.0,
+            roundness: 1.0,
+            shadow: 1.0,
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -381,7 +400,18 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            codex: true,
+            antigravity: true,
+            gemini_daily_limit: 1000,
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {
@@ -436,11 +466,19 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.10, 0.95) } else { 0.62 };
+        if !self.look.tint_color.is_empty() && Color::parse(&self.look.tint_color).is_none() {
+            self.look.tint_color.clear();
+        }
+        self.look.vibrancy = if self.look.vibrancy.is_finite() { self.look.vibrancy.clamp(0.5, 2.2) } else { 1.0 };
+        self.look.rim = if self.look.rim.is_finite() { self.look.rim.clamp(0.0, 2.0) } else { 1.0 };
+        self.look.roundness = if self.look.roundness.is_finite() { self.look.roundness.clamp(0.35, 1.35) } else { 1.0 };
+        self.look.shadow = if self.look.shadow.is_finite() { self.look.shadow.clamp(0.0, 1.8) } else { 1.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.ai.gemini_daily_limit = self.ai.gemini_daily_limit.clamp(50, 50_000);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }

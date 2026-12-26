@@ -599,7 +599,7 @@ fn tint_swatches(l: &mut List) {
         let v = (*hex).to_string();
         let s = l.ui.spot(r, label, 12.5, Act::Set(Rc::new(move |c| c.look.tint_color = v.clone())));
         s.role = Role::Radio(selected);
-        s.tip = Some(label.into());
+        s.tip = Some((*label).into());
     }
 }
 

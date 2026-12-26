@@ -501,38 +501,48 @@ fn rows(l: &mut List, p: Page) {
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
 fn look_presets(l: &mut List) {
+    struct LookPreset {
+        name: &'static str,
+        sub: &'static str,
+        glass: Glass,
+        tint: f32,
+        vib: f32,
+        rim: f32,
+        round: f32,
+        shadow: f32,
+    }
     let cur = &l.ui.st.cfg.look;
     let r = l.a.cut_top(58.0).inset(0.0, 3.0);
     if l.dry {
         return;
     }
     let c = l.ui.c;
-    let presets: [(&str, &str, Glass, f32, f32, f32, f32, f32); 4] = [
-        (tr("Liquid Glass"), tr("Glossy & vivid"), Glass::Liquid, 0.42, 1.45, 1.35, 1.0, 1.05),
-        (tr("Crystal"), tr("Ultra clear"), Glass::Crystal, 0.26, 1.60, 1.55, 1.05, 0.90),
-        (tr("Frosted"), tr("Balanced blur"), Glass::Live, 0.62, 1.0, 1.0, 1.0, 1.0),
-        (tr("Matte"), tr("Clean & solid"), Glass::Solid, 0.90, 1.0, 0.55, 0.95, 0.85),
+    let presets = [
+        LookPreset { name: tr("Liquid Glass"), sub: tr("Glossy & vivid"), glass: Glass::Liquid, tint: 0.42, vib: 1.45, rim: 1.35, round: 1.0, shadow: 1.05 },
+        LookPreset { name: tr("Crystal"), sub: tr("Ultra clear"), glass: Glass::Crystal, tint: 0.26, vib: 1.60, rim: 1.55, round: 1.05, shadow: 0.90 },
+        LookPreset { name: tr("Frosted"), sub: tr("Balanced blur"), glass: Glass::Live, tint: 0.62, vib: 1.0, rim: 1.0, round: 1.0, shadow: 1.0 },
+        LookPreset { name: tr("Matte"), sub: tr("Clean & solid"), glass: Glass::Solid, tint: 0.90, vib: 1.0, rim: 0.55, round: 0.95, shadow: 0.85 },
     ];
-    for (cell, (name, sub, glass, tint, vib, rim, round, shadow)) in r.columns(4, 8.0).into_iter().zip(presets) {
-        let active = cur.glass == glass && (cur.tint - tint).abs() < 0.08;
+    for (cell, p) in r.columns(4, 8.0).into_iter().zip(presets) {
+        let active = cur.glass == p.glass && (cur.tint - p.tint).abs() < 0.08;
         l.ui.p.fill(cell, 13.0, if active { c.raised } else { c.card });
         if active {
             l.ui.p.stroke(cell, 13.0, 1.5, c.accent);
         }
         let q = cell.inset(11.0, 7.0);
-        l.ui.text(name, rect(q.x, q.y, q.w, 19.0), 13.0, 600, c.text);
-        l.ui.text(sub, rect(q.x, q.y + 19.0, q.w, 16.0), 11.5, 400, c.faint);
+        l.ui.text(p.name, rect(q.x, q.y, q.w, 19.0), 13.0, 600, c.text);
+        l.ui.text(p.sub, rect(q.x, q.y + 19.0, q.w, 16.0), 11.5, 400, c.faint);
         l.ui.spot(
             cell,
-            name,
+            p.name,
             13.0,
             Act::Set(Rc::new(move |cfg| {
-                cfg.look.glass = glass;
-                cfg.look.tint = tint;
-                cfg.look.vibrancy = vib;
-                cfg.look.rim = rim;
-                cfg.look.roundness = round;
-                cfg.look.shadow = shadow;
+                cfg.look.glass = p.glass;
+                cfg.look.tint = p.tint;
+                cfg.look.vibrancy = p.vib;
+                cfg.look.rim = p.rim;
+                cfg.look.roundness = p.round;
+                cfg.look.shadow = p.shadow;
                 cfg.look.tint_color.clear();
             })),
         )

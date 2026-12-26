@@ -253,15 +253,44 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
-/// Quota JSON written by Antigravity or Gemini CLI / companion tools.
-/// Supports `windows`, `usageLimits.windows`, `quotas`/`buckets` (with `remainingFraction` or
-/// `usedPercent`), and `rate_limits` objects.
+/// Quota JSON from `agy usage --json` or explicit Antigravity / Gemini quota files.
+/// Supports `command.data.groups[].buckets[]` (official `agy usage --json`), `usageLimits.windows`,
+/// `windows`, `quotas`/`buckets`, and `rate_limits` objects.
 pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
     let mut windows = vec![];
-    let parse_win = |w: &Value, default_len: i64| -> Option<Window> {
-        let label = w.get("label").or_else(|| w.get("modelId")).or_else(|| w.get("model")).and_then(Value::as_str).unwrap_or_default();
-        let label = if ["", "Session", "Daily", "Weekly", "Monthly", "Overall"].contains(&label) { String::new() } else { label.into() };
+    let window_len = |w: &Value, default_len: i64| -> i64 {
+        if let Some(m) = num(w, &["windowDurationMins", "window_minutes", "minutes"]) {
+            return length(Some(m));
+        }
+        match w.get("window").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase().as_str() {
+            "5h" | "five_hour" | "session" => 5 * 3600,
+            "24h" | "daily" | "day" => DAY,
+            "weekly" | "week" | "7d" => 7 * DAY,
+            "monthly" | "month" | "30d" => 30 * DAY,
+            _ => default_len,
+        }
+    };
+    let parse_win = |w: &Value, default_len: i64, prefix: Option<&str>| -> Option<Window> {
+        let len = window_len(w, default_len);
+        let raw_label = w.get("label").or_else(|| w.get("modelId")).or_else(|| w.get("model")).and_then(Value::as_str).unwrap_or_default();
+        let label = match prefix {
+            Some(p) => {
+                let win_tag = match len {
+                    l if l <= 6 * 3600 && l > 0 => "5h",
+                    l if l >= 6 * DAY => "Week",
+                    _ => "Limit",
+                };
+                format!("{p} ({win_tag})")
+            }
+            None => {
+                if ["", "Session", "Daily", "Weekly", "Monthly", "Overall"].contains(&raw_label) {
+                    String::new()
+                } else {
+                    raw_label.into()
+                }
+            }
+        };
         let used = num(w, &["usedPercent", "used_percent", "used_percentage"])
             .or_else(|| num(w, &["remainingFraction", "remaining_fraction"]).map(|f| (1.0 - f) * 100.0))
             .or_else(|| {
@@ -276,22 +305,39 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
             .or_else(|| w.get("resetTime"))
             .or_else(|| w.get("reset_time"))
             .and_then(moment)
+            .filter(|t| *t > 86_400)
             .or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t)))
             .unwrap_or(0);
-        let len = num(w, &["windowDurationMins", "window_minutes", "minutes"]).map(|m| length(Some(m))).unwrap_or(default_len);
         Some(Window { label, used, resets_at, length: len })
     };
 
-    if let Some(arr) = v.pointer("/usageLimits/windows").or_else(|| v.get("windows")).or_else(|| v.get("quotas")).or_else(|| v.get("buckets")).and_then(Value::as_array) {
+    if let Some(groups) = v.pointer("/command/data/groups").or_else(|| v.pointer("/data/groups")).or_else(|| v.get("groups")).and_then(Value::as_array) {
+        for (idx, g) in groups.iter().enumerate() {
+            let gname = g.get("name").and_then(Value::as_str).unwrap_or_default();
+            let primary = idx == 0 || gname.to_ascii_lowercase().contains("gemini");
+            let short = if gname.to_ascii_lowercase().contains("claude") {
+                "Claude & GPT"
+            } else if !gname.is_empty() {
+                gname
+            } else {
+                "Other"
+            };
+            let prefix = (!primary).then_some(short);
+            let mut gw: Vec<Window> = g.get("buckets").and_then(Value::as_array).into_iter().flatten().filter_map(|b| parse_win(b, DAY, prefix)).collect();
+            // Put shorter (5h session) window before longer (weekly) window.
+            gw.sort_by_key(|w| w.length);
+            windows.extend(gw);
+        }
+    } else if let Some(arr) = v.pointer("/usageLimits/windows").or_else(|| v.get("windows")).or_else(|| v.get("quotas")).or_else(|| v.get("buckets")).and_then(Value::as_array) {
         for w in arr {
-            if let Some(win) = parse_win(w, DAY) {
+            if let Some(win) = parse_win(w, DAY, None) {
                 windows.push(win);
             }
         }
     } else if let Some(limits) = v.get("rate_limits").or_else(|| v.get("limits")).and_then(Value::as_object) {
         for (k, default_len) in [("five_hour", 5 * 3600), ("primary", 5 * 3600), ("daily", DAY), ("day", DAY), ("secondary", 7 * DAY), ("seven_day", 7 * DAY)] {
             if let Some(w) = limits.get(k) {
-                if let Some(win) = parse_win(w, default_len) {
+                if let Some(win) = parse_win(w, default_len, None) {
                     windows.push(win);
                 }
             }
@@ -457,11 +503,30 @@ mod tests {
     }
     #[test]
     fn reads_antigravity_quota_json() {
-        let buckets = r#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.62,"resetTime":"1970-01-02T00:00:00Z"}]}"#;
+        let agy_cli = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.88,"reset_time":"2027-01-02T17:09:42Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.53,"reset_time":"2026-12-26T22:09:42Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+                {"id":"3p-5h","window":"5h","remaining_fraction":1}
+            ]}
+        ]}}}"#;
+        let cli_plan = antigravity(agy_cli, 1_798_300_000).unwrap();
+        assert_eq!((cli_plan.id.as_str(), cli_plan.name.as_str(), cli_plan.maker.as_str()), ("antigravity", "Antigravity", "Gemini"));
+        assert_eq!(cli_plan.windows.len(), 4);
+        assert_eq!(cli_plan.windows[0].length, 5 * 3600);
+        assert!((cli_plan.windows[0].used - 47.0).abs() < 0.05);
+        assert_eq!(cli_plan.windows[1].length, 7 * DAY);
+        assert!((cli_plan.windows[1].used - 12.0).abs() < 0.05);
+        assert_eq!(cli_plan.main(Number::Fullest, 1_798_300_000).unwrap().used.round(), 47.0);
+        assert_eq!(cli_plan.main(Number::Week, 1_798_300_000).unwrap().used.round(), 12.0);
+
+        let buckets = r#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.62,"resetTime":"1970-01-03T00:00:00Z"}]}"#;
         let p = antigravity(buckets, 500).unwrap();
-        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str()), ("antigravity", "Antigravity", "Gemini"));
         assert!((p.windows[0].used - 38.0).abs() < 0.01);
-        assert_eq!(p.windows[0].resets_at, DAY);
+        assert_eq!(p.windows[0].resets_at, 2 * DAY);
         let limits = r#"{"rate_limits":{"five_hour":{"used_percent":42.5,"resets_in_seconds":900},"daily":{"used":250,"limit":1000}}}"#;
         let p2 = antigravity(limits, 1000).unwrap();
         assert_eq!(p2.windows.len(), 2);

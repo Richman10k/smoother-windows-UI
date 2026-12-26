@@ -401,11 +401,17 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             l.toggle(
                 "Antigravity (Gemini)",
-                if st.found.antigravity { tr("Found local Antigravity & Gemini usage data") } else { tr("Reads local Antigravity & Gemini usage files") },
+                if st.found.antigravity_live {
+                    tr("Synced live with your Antigravity account")
+                } else if st.found.antigravity {
+                    tr("Found local Antigravity & Gemini usage data")
+                } else {
+                    tr("Reads local Antigravity & Gemini usage files")
+                },
                 cfg.ai.antigravity,
                 |c| c.ai.antigravity ^= true,
             );
-            if cfg.ai.antigravity {
+            if cfg.ai.antigravity && !st.found.antigravity_live {
                 l.pick(
                     tr("Daily Gemini budget"),
                     tr("Used when estimating local Antigravity & Gemini activity"),

@@ -567,4 +567,5 @@ Type any #rrggbb colour or leave empty for automatic = Wpisz dowolny kolor #rrgg
 Typography & motion = Czcionka i ruch
 Update Smoother UI = Zaktualizuj Smoother UI
 Used when estimating local Antigravity & Gemini activity = Używany do szacowania lokalnej aktywności Antigravity i Gemini
+Synced live with your Antigravity account = Zsynchronizowano na żywo z kontem Antigravity
 Vibrancy = Żywość kolorów

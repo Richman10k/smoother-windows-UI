@@ -109,6 +109,7 @@ fn plan_limits() {
     );
     feed(
         &[
+            r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.88,"reset_time":"2027-01-02T17:09:42Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.53,"reset_time":"2026-12-26T22:09:42Z"}]}]}}}"#,
             r#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.62,"resetTime":"2026-12-25T00:00:00Z"}]}"#,
             r#"{"rate_limits":{"five_hour":{"used_percent":42.5,"resets_in_seconds":900},"daily":{"used":250,"limit":1000}}}"#,
         ],

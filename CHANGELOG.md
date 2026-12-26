@@ -7,6 +7,7 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Fixed & Improved
 
+- **Live Antigravity (Gemini) account quota sync:** Syncs directly with your signed-in Antigravity account via the official `agy usage --json` CLI (cached every 3 minutes) to show your exact live **Gemini 5-hour session** and **weekly** remaining quotas and reset times, plus Claude & GPT model group limits in the expanded AI limits panel.
 - **Seamless merged three-dot drag tab with zero drag lag:** Replaced the separate floating pill with a concave-shouldered liquid-glass tab painted directly onto the bubble's rim and bound to the island's compositor properties via a GPU `ExpressionAnimation`. It now rises cleanly out of the bubble on hover, moves locked 1:1 with the bubble while dragging (zero delay), and retracts smoothly back into the bubble when the pointer leaves.
 - **Reduced Windows Defender ML false-positive triggers (`Bearfoos.A!ml`):** Removed `TerminateProcess` from the single-instance startup handover (now 100% cooperative Win32 message IPC) and switched the release profile from single-unit LTO packing to standard multi-unit `opt-level = 2` codegen.
 - **Always stay open on unexpected crash:** Enabled automatic crash relaunch (`auto_restart = true`) by default in the taskbar recovery watchdog (with a 15s crash-loop guard; intentional quits and `--quit` never restart).

@@ -385,6 +385,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// Whether local Antigravity / Gemini data was found on this PC.
     pub antigravity: bool,
+    /// True when Antigravity quotas are synced live from `agy usage --json` or a quota file.
+    pub antigravity_live: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -420,12 +422,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, online: bool) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), antigravity: false, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), antigravity: false, antigravity_live: false, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
-        let (ag_detected, ag_plan) = antigravity_plan(cfg.gemini_daily_limit);
+        let (ag_detected, ag_live, ag_plan) = antigravity_plan(cfg.antigravity, cfg.gemini_daily_limit);
         found.antigravity = ag_detected;
+        found.antigravity_live = ag_live;
         if cfg.antigravity {
             all.extend(ag_plan);
         }
@@ -481,9 +484,64 @@ fn antigravity_roots() -> Vec<PathBuf> {
     roots.push(data_dir());
     roots
 }
-/// Read local Antigravity / Gemini usage data (read-only, zero network calls).
-/// Checks explicit quota JSON files first, then counts recent local Antigravity / Gemini sessions.
-fn antigravity_plan(daily_limit: u32) -> (bool, Option<Plan>) {
+fn agy_exe() -> Option<PathBuf> {
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(profile).join(".gemini").join("bin").join("agy.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(local).join("Programs").join("Antigravity").join("agy.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("agy.exe")).find(|p| p.is_file()))
+}
+
+/// Query live account quotas via the official `agy usage --json` CLI, cached for 3 minutes.
+fn agy_usage_json(exe: &std::path::Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    static CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    if let Ok(guard) = CACHE.lock() {
+        if let Some((at, text)) = guard.as_ref() {
+            if at.elapsed() < Duration::from_secs(180) {
+                return Some(text.clone());
+            }
+        }
+    }
+    let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let started = Instant::now();
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            if !status.success() {
+                return None;
+            }
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(8) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let out = child.wait_with_output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((Instant::now(), text.clone()));
+    }
+    Some(text)
+}
+
+/// Read Antigravity / Gemini usage data.
+/// Prefers explicit quota JSON files, then the official signed-in `agy usage --json` CLI,
+/// and falls back to local session activity estimation when `agy` is unavailable.
+fn antigravity_plan(enabled: bool, daily_limit: u32) -> (bool, bool, Option<Plan>) {
     let roots = antigravity_roots();
     let now = os::util::now();
     // 1. Explicit quota JSON dropped by Antigravity, Gemini CLI, or a user script.
@@ -493,15 +551,29 @@ fn antigravity_plan(daily_limit: u32) -> (bool, Option<Plan>) {
             if let Ok(text) = std::fs::read_to_string(&p) {
                 let seen = age(&p).unwrap_or(now);
                 if let Some(plan) = usage::antigravity(&text, seen) {
-                    return (true, Some(plan));
+                    return (true, true, Some(plan));
                 }
             }
         }
     }
-    // 2. Fall back to local Antigravity conversation transcripts and Gemini CLI chat logs.
+    // 2. Official signed-in Antigravity CLI (`agy usage --json`) for exact live account quotas.
+    if let Some(exe) = agy_exe() {
+        if !enabled {
+            return (true, true, None);
+        }
+        if let Some(text) = agy_usage_json(&exe) {
+            if let Some(plan) = usage::antigravity(&text, now) {
+                return (true, true, Some(plan));
+            }
+        }
+    }
+    // 3. Fall back to local Antigravity conversation transcripts and Gemini CLI chat logs.
     let ag_dirs: Vec<PathBuf> = roots.iter().filter(|r| **r != data_dir() && r.is_dir()).cloned().collect();
     if ag_dirs.is_empty() {
-        return (false, None);
+        return (false, false, None);
+    }
+    if !enabled {
+        return (true, false, None);
     }
     let mut turns_5h: u32 = 0;
     let mut turns_24h: u32 = 0;
@@ -560,7 +632,7 @@ fn antigravity_plan(daily_limit: u32) -> (bool, Option<Plan>) {
             }
         }
     }
-    (true, Some(usage::antigravity_activity(turns_5h, turns_24h, daily_limit, now, latest)))
+    (true, false, Some(usage::antigravity_activity(turns_5h, turns_24h, daily_limit, now, latest)))
 }
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};

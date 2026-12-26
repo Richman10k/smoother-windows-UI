@@ -1,7 +1,21 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<h1 align="center">Smoother Windows UI</h1>
+<p align="center">A modified custom branch of <a href="https://github.com/fursonek/smooth"><strong>Smooth</strong> (<code>fursonek/smooth</code>)</a> for Windows 11 (x64 &amp; ARM64).</p>
+<p align="center"><a href="https://github.com/Richman10k/smoother-windows-UI/releases/latest">Download (x64 &amp; ARM64)</a> · <a href="https://github.com/fursonek/smooth">Original Repository (<code>fursonek/smooth</code>)</a> · <a href="CHANGELOG.md">What is new</a></p>
+
+## Credits & Upstream Attribution
+
+> **This repository is a modified personal branch/fork of the original [Smooth (`fursonek/smooth`)](https://github.com/fursonek/smooth) project.**
+>
+> All credit for the original shell, compositor architecture, glass UI design, animations, and core engineering goes to **[@fursonek](https://github.com/fursonek)** and the **Smooth contributors**. Please check out and support the [original `fursonek/smooth` repository](https://github.com/fursonek/smooth) and their [Discord community](https://discord.gg/ypYdthMUR6).
+>
+> This branch is redistributed under the same [GNU GPL v3.0](LICENSE) license (`motion`, `shapes`, and `compose` remain under MIT / Apache-2.0) and adds:
+> - Native **Windows 11 ARM64** support alongside x64 (fixing an ARM64 ABI crash in power mode switching and adding dual-arch builds).
+> - Hardening to reduce **Windows Defender / firewall false positives** (clean watchdog lifecycle, documented `MoveFileExW` uninstall, full hook cleanup on exit/panic, unstripped release binaries with complete Windows version metadata).
+> - **Opt-in networking** (zero background network calls unless explicitly enabled in Settings).
+> - Independent versioning (`1.0.0-custom.1`), SHA-256 verified self-updates from this fork, and automated x64/ARM64 GitHub Releases.
+
+---
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 

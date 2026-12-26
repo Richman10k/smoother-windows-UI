@@ -26,7 +26,7 @@ pub const ARCH: &str = "x64";
 
 /// What came of looking for a new version.
 pub enum Answer {
-    Newest(Release),
+    Newest(Box<Release>),
     /// There is no release, or none this program could use.
     Nothing,
     Silence,
@@ -58,7 +58,7 @@ pub fn look(link: &Link) {
     thread("update", move || {
         let url = format!("https://api.github.com/repos/{UPDATE_REPO}/releases/latest");
         let answer = match web::get(&url) {
-            Ok(t) => release::read_from(&t, UPDATE_REPO, ARCH).map_or(Answer::Nothing, Answer::Newest),
+            Ok(t) => release::read_from(&t, UPDATE_REPO, ARCH).map_or(Answer::Nothing, |r| Answer::Newest(Box::new(r))),
             Err(e) if web::missing(&e) => Answer::Nothing,
             Err(_) => Answer::Silence,
         };

@@ -69,6 +69,14 @@ impl Gfx {
             if self.d3d.borrow().GetDeviceRemovedReason().is_ok() {
                 return false;
             }
+        }
+        self.force_recover()
+    }
+    /// Unconditionally rebuild the D3D/D2D rendering device and rebind composition surfaces.
+    /// Needed after sleep/wake or DWM resets when a WARP software D3D device still reports OK
+    /// while the compositor graphics device has lost its surfaces.
+    pub fn force_recover(&self) -> bool {
+        unsafe {
             let made = (|| -> Result<()> {
                 let d3d = d3d_device()?;
                 let device = self.factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;

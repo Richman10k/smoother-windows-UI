@@ -250,7 +250,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
-        st.autostart = crate::install::autostart();
+        st.autostart = if !run.trial && !run.hands_off { crate::install::sync_autostart(st.cfg.general.start_with_windows) } else { crate::install::autostart() };
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -436,13 +436,21 @@ impl App {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
-        if failed && self.gfx.recover() {
-            for s in &mut self.screens {
-                s.recover_thumbs();
-            }
-            self.restyle();
-            for s in &mut self.screens {
-                let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
+        if failed {
+            if self.gfx.force_recover() {
+                for s in &mut self.screens {
+                    s.recover_thumbs();
+                }
+                self.restyle();
+                let mut still_failed = false;
+                for s in &mut self.screens {
+                    still_failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
+                }
+                if still_failed {
+                    self.after(Tick::Display, 500);
+                }
+            } else {
+                self.after(Tick::Display, 500);
             }
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
@@ -765,6 +773,12 @@ impl App {
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
+                if on {
+                    // Modern Standby wake or session unlock may not send PBT_APMRESUMEAUTOMATIC;
+                    // verify displays and compositor health whenever the screen turns back on.
+                    self.after(Tick::Display, 500);
+                    self.after(Tick::Minute, 0);
+                }
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
@@ -1213,7 +1227,11 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
-        for m in self.monitors() {
+        let monitors = self.monitors();
+        if monitors.is_empty() {
+            return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, "no active displays"));
+        }
+        for m in monitors {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
         }
         for s in &self.screens {
@@ -1235,7 +1253,7 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            !now.is_empty() && now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
             if self.gfx.recover() {
@@ -1250,6 +1268,7 @@ impl App {
             }
             for s in &mut self.screens {
                 s.check_strip(&self.st);
+                s.raise();
             }
             return;
         }
@@ -1258,8 +1277,23 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
-        self.gfx.recover();
-        if self.build().is_ok() {
+        let recovered = self.gfx.recover();
+        let built = if self.build().is_ok() {
+            true
+        } else {
+            // If DWM restarted while the PC was asleep, the old Compositor is dead; rebuild Gfx fresh.
+            if !recovered {
+                self.gfx.force_recover();
+            }
+            if let Ok(fresh) = Gfx::new() {
+                fresh.shared.set_family(&self.st.cfg.look.font);
+                self.gfx = fresh;
+                self.build().is_ok()
+            } else {
+                false
+            }
+        };
+        if built {
             if self.failed >= GIVE_BACK {
                 self.take_over();
             } else {
@@ -1600,13 +1634,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Pill,
+            What::Start if crate::overlay::panels_float(&self.st) => Island::Pill,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !crate::overlay::panels_float(&self.st) || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2076,7 +2110,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens || was.bar.merged_bar != now.bar.merged_bar {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.

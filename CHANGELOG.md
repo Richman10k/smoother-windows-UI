@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.7
+
+### New & Improved
+
+- **Single merged full-bar mode:** Added a *Single merged bar* toggle under *Settings → Bar* that merges all islands into one continuous full-width glass bar with subtle vertical dividers (system metrics on the left, Start + dynamic Pill + Apps centered, and Tray + Status + AI on the right). In merged bar mode, islands stay cleanly locked in place (no accidental dragging) and panels float smoothly above the bar.
+- **Contour-hugging three-dot drag handles:** Refined the hover three-dot drag tab to adapt its width and curve to each pill's actual shape and corner radius — circular and narrow pills (such as the 40×40 AI usage ring) now get a compact, flush-fitting cap that hugs the circle's rim with zero overhanging edges.
+- **Reliable sleep/idle recovery & automatic startup:**
+  - Hardened graphics and compositor recovery across Modern Standby, display sleep/wake, session unlock, and DWM resets (unconditional device recovery, automatic compositor rebuild if DWM resets, and active display checks on screen wake).
+  - Improved the crash recovery watchdog to reliably relaunch Smoother UI after any unexpected termination while keeping intentional quits and Windows shutdown/sign-out clean.
+  - Enabled *Start with Windows* by default (`start_with_windows = true`) and automatically synced the Windows Startup entry to the currently running executable whenever you launch a newer version (still fully toggleable in *Settings → General*).
+
 ## 1.0.6
 
 ### Fixed & Improved

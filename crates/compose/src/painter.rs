@@ -250,41 +250,63 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
     }
-    /// A sleek concave-shouldered liquid-glass drag tab that merges seamlessly into a bubble's rim.
-    /// `protrude` is how many DIPs the arch rises past the bubble's rim; the remaining height
-    /// overlaps inside the bubble, hiding the horizontal rim across the neck and feathering smoothly
-    /// into the bubble's surface.
-    pub fn grip_tab(&self, a: Rect, protrude: f32, bottom_edge: bool, bg: Color, rim: Color, dot: Color) {
+    /// A sleek liquid-glass drag tab that merges seamlessly into a bubble's top or bottom contour.
+    /// `protrude` is how many DIPs the crown rises past the bubble's apex; `foot_drop` is how far
+    /// the bubble's curved corner drops at the tab's left/right edges (0 for wide flat pills, >0 for
+    /// narrow or circular pills like the 40×40 AI usage ring) so the tab hugs circles with zero overhang.
+    #[allow(clippy::too_many_arguments)]
+    pub fn grip_tab(&self, a: Rect, protrude: f32, foot_drop: f32, dot_gap: f32, bottom_edge: bool, bg: Color, rim: Color, dot: Color) {
         let (x0, x1) = (a.x, a.right());
-        let sh = 11.0f32.min(a.w * 0.28);
-        let (tip_y, rim_y, inner_y) = if bottom_edge { (a.y + 0.6, a.y + protrude + 0.5, a.bottom()) } else { (a.bottom() - 0.6, a.bottom() - protrude - 0.5, a.y) };
-        // Open outer contour: meets the bubble's 0.5px rim tangentially with zero bottom divider.
+        let curved = foot_drop > 0.5;
+        let sh = if curved { (a.w * 0.28).min(8.0) } else { 10.0f32.min(a.w * 0.27) };
+        let (tip_y, apex_y, foot_y, inner_y) = if bottom_edge {
+            let tip = a.y + 0.6;
+            let apex = a.y + protrude + 0.5;
+            (tip, apex, apex + foot_drop, a.bottom())
+        } else {
+            let tip = a.bottom() - 0.6;
+            let apex = a.bottom() - protrude - 0.5;
+            (tip, apex, apex - foot_drop, a.y)
+        };
         let arch = |s: &ID2D1GeometrySink, closed: bool| unsafe {
-            s.BeginFigure(v2(x0, rim_y), if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
-            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x0 + sh * 0.55, rim_y), point2: v2(x0 + sh * 0.45, tip_y), point3: v2(x0 + sh, tip_y) });
-            s.AddLine(v2(x1 - sh, tip_y));
-            s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x1 - sh * 0.45, tip_y), point2: v2(x1 - sh * 0.55, rim_y), point3: v2(x1, rim_y) });
+            s.BeginFigure(v2(x0, foot_y), if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            if curved {
+                // Hug the circle's perimeter tangentially up into a sleek rounded crown with zero wing overhang.
+                let lift_y = foot_y + (tip_y - foot_y) * 0.56;
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x0 + sh * 0.18, lift_y), point2: v2(x0 + sh * 0.45, tip_y), point3: v2(x0 + sh, tip_y) });
+                s.AddLine(v2(x1 - sh, tip_y));
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x1 - sh * 0.45, tip_y), point2: v2(x1 - sh * 0.18, lift_y), point3: v2(x1, foot_y) });
+            } else {
+                // Concave liquid-glass fillets meeting the flat pill rim smoothly with zero bottom divider.
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x0 + sh * 0.55, foot_y), point2: v2(x0 + sh * 0.45, tip_y), point3: v2(x0 + sh, tip_y) });
+                s.AddLine(v2(x1 - sh, tip_y));
+                s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: v2(x1 - sh * 0.45, tip_y), point2: v2(x1 - sh * 0.55, foot_y), point3: v2(x1, foot_y) });
+            }
             if closed {
-                // Skirt extends inside the bubble to smoothly cover the rim neck and dissolve into the glass.
-                s.AddLine(v2(x1 - 2.0, inner_y));
-                s.AddLine(v2(x0 + 2.0, inner_y));
+                // Keep the dissolving skirt strictly inside the pill's curved boundary.
+                let inset = if curved { 1.8 } else { 2.0 };
+                s.AddLine(v2(x1 - inset, inner_y));
+                s.AddLine(v2(x0 + inset, inner_y));
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             } else {
                 s.EndFigure(D2D1_FIGURE_END_OPEN);
             }
         };
-        let neck_t = ((rim_y - tip_y).abs() / (inner_y - tip_y).abs().max(1.0)).clamp(0.4, 0.85);
+        let span = (inner_y - tip_y).abs().max(1.0);
+        let apex_t = ((apex_y - tip_y).abs() / span).clamp(0.35, 0.80);
+        let dissolve_t = (((foot_y - tip_y).abs() + 1.2) / span).clamp(apex_t + 0.06, 0.94);
         if let (Some(g), Some(b)) =
-            (self.path(|s| arch(s, true)), self.gradient(&[(0.0, bg), (neck_t, bg.alpha(0.96)), ((neck_t + 0.10).min(0.96), bg.alpha(0.75)), (1.0, bg.alpha(0.0))], (a.cx(), tip_y), (a.cx(), inner_y)))
+            (self.path(|s| arch(s, true)), self.gradient(&[(0.0, bg), (apex_t, bg.alpha(0.99)), (dissolve_t, bg.alpha(0.86)), (1.0, bg.alpha(0.0))], (a.cx(), tip_y), (a.cx(), inner_y)))
         {
             unsafe { self.dc.FillGeometry(&g, &b, None) }
         }
         if let (Some(g), Some(b)) = (self.path(|s| arch(s, false)), self.brush(rim)) {
             unsafe { self.dc.DrawGeometry(&g, &b, 1.0, &self.gfx.shared.round) }
         }
-        let dot_y = if bottom_edge { a.y + protrude * 0.56 } else { a.bottom() - protrude * 0.56 };
-        for dx in [-5.0, 0.0, 5.0] {
-            self.circle(a.cx() + dx, dot_y, 1.3, dot);
+        let dot_y = tip_y + (apex_y - tip_y) * if curved { 0.56 } else { 0.54 };
+        let dot_r = if curved { 1.15 } else { 1.25 };
+        for dx in [-dot_gap, 0.0, dot_gap] {
+            self.circle(a.cx() + dx, dot_y, dot_r, dot);
         }
     }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {

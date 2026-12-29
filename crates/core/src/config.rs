@@ -146,6 +146,8 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
+    /// Automatically start Smoother UI when signing in to Windows.
+    pub start_with_windows: bool,
     /// Ask GitHub for new versions (opt-in; off by default).
     pub updates: bool,
     /// Automatically relaunch after an unexpected crash (opt-in; off by default).
@@ -183,6 +185,8 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Merge all islands into a single full-width bar (islands stay locked in place).
+    pub merged_bar: bool,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -318,6 +322,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
+            start_with_windows: true,
             updates: false,
             auto_restart: true,
         }
@@ -349,6 +354,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            merged_bar: false,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -516,7 +522,11 @@ mod tests {
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        assert!(!Config::parse("[bar]\nall_screens = false").bar.merged_bar);
+        assert!(Config::parse("[general]\nname = \"A\"").general.start_with_windows);
         c.bar.floating_panels = true;
+        c.bar.merged_bar = true;
+        c.general.start_with_windows = false;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

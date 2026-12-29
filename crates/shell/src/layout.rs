@@ -9,14 +9,29 @@ use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
+pub const MERGED_GAP: f32 = 10.0;
+pub const MERGED_PAD: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
+
+/// Full-width unified bar rectangle used when `cfg.bar.merged_bar` is enabled.
+pub fn dock_rect(st: &State, ctx: Ctx) -> Rect {
+    let h = bar::pill_height(st);
+    let y = match st.cfg.bar.edge {
+        Edge::Bottom => ctx.h - MARGIN - h,
+        Edge::Top => MARGIN,
+    };
+    rect(MARGIN, y, (ctx.w - MARGIN * 2.0).max(1.0), h)
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
+    let merged = st.cfg.bar.merged_bar;
+    let gap = if merged { MERGED_GAP } else { GAP };
+    let pad = if merged { MARGIN + MERGED_PAD } else { MARGIN };
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -24,9 +39,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
         let least = if n == 0 { 10.0 + bar::SLOT } else { 10.0 };
-        let room = ctx.w - MARGIN * 2.0 - others;
+        let room = ctx.w - pad * 2.0 - others;
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -39,7 +54,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
-    let mut placed = row(&items, ctx.w, GAP);
+    let mut placed = if merged { merged_row(&items, ctx.w, gap, pad) } else { row(&items, ctx.w, gap) };
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -48,10 +63,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+        placed = grow(&placed, i, s.0, hold, ctx.w, gap, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    let bar_h = if merged { bar::pill_height(st) } else { bar::PILL_H };
+    let line = if bottom { ctx.h - MARGIN - bar_h / 2.0 } else { MARGIN + bar_h / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
@@ -59,10 +75,64 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
+        let y = if merged && grown.is_none_or(|(i, _)| i != p.kind) {
+            (line - h / 2.0).round()
+        } else if bottom {
+            line + rest / 2.0 - h
+        } else {
+            line - rest / 2.0
+        };
         // Panels grow away from the edge.
-        (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
+        (p.kind, rect(p.x, y, p.w, h))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// Arrange islands inside a single full-width bar into Left (metrics/widgets), Center (Pill + Apps),
+/// and Right (Tray + Status + AI) zones without overlapping even on narrow displays.
+fn merged_row(items: &[Item<Island>], width: f32, gap: f32, pad: f32) -> Vec<Placed<Island>> {
+    let mut left = vec![];
+    let mut center = vec![];
+    let mut right = vec![];
+    for &item in items {
+        match item.kind {
+            Island::Pill | Island::Apps => center.push(item),
+            Island::Tray | Island::Status | Island::Ai => right.push(item),
+            _ => left.push(item),
+        }
+    }
+    // Keep the Pill (with Start) on the left of Apps in the centered core, and Tray -> Status -> AI on the right.
+    center.sort_by_key(|i| if i.kind == Island::Pill { 0 } else { 1 });
+    right.sort_by_key(|i| match i.kind {
+        Island::Tray => 0,
+        Island::Status => 1,
+        Island::Ai => 2,
+        _ => 3,
+    });
+    let span = |v: &[Item<Island>]| {
+        if v.is_empty() {
+            0.0
+        } else {
+            v.iter().map(|i| i.w).sum::<f32>() + gap * (v.len() - 1) as f32
+        }
+    };
+    let (lw, mw, rw) = (span(&left), span(&center), span(&right));
+    let left_x = pad;
+    let right_x = (width - pad - rw).max(pad);
+    let min_mid = if left.is_empty() { pad } else { left_x + lw + gap };
+    let max_mid = if right.is_empty() { width - pad - mw } else { right_x - gap - mw };
+    let mid_x = ((width - mw) / 2.0).round().clamp(min_mid, max_mid.max(min_mid));
+    let mut out = Vec::with_capacity(items.len());
+    let mut push_group = |group: &[Item<Island>], mut x: f32| {
+        for i in group {
+            out.push(Placed { kind: i.kind, x: x.round(), w: i.w });
+            x += i.w + gap;
+        }
+    };
+    push_group(&left, left_x);
+    push_group(&center, mid_x);
+    push_group(&right, right_x);
+    out
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -200,6 +270,25 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn merged_bar_packs_left_center_right_without_overlap() {
+        let sh = shared();
+        for w in [2560.0, 1920.0, 1366.0, 1080.0, 800.0] {
+            let (mut ctx, mut st) = screen(w, 900.0);
+            st.cfg.bar.merged_bar = true;
+            let dock = dock_rect(&st, ctx);
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert!(v.iter().any(|(i, _)| *i == Island::Pill));
+            assert!(v.iter().any(|(i, _)| *i == Island::Apps));
+            assert!(v.iter().any(|(i, _)| *i == Island::Status));
+            for (_, r) in &v {
+                assert!(r.x >= dock.x && r.right() <= dock.right(), "{r:?} outside {dock:?} on {w}");
+            }
+            for pair in v.windows(2) {
+                assert!(pair[0].1.right() <= pair[1].1.x + 0.5, "overlap {:?} vs {:?} on {w}", pair[0], pair[1]);
+            }
         }
     }
     #[test]

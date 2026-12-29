@@ -129,6 +129,7 @@ pub struct Glass {
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
+    chrome: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
@@ -205,6 +206,7 @@ impl Glass {
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
+            chrome: Cell::new(true),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
@@ -338,9 +340,15 @@ impl Glass {
         };
         shape.SetStrokeThickness(thickness)?;
         shape.SetStrokeBrush(&rim)?;
-        self.rim.SetIsVisible(s.tune.rim_scale > 0.01)?;
+        let chrome = self.chrome.get();
+        self.backdrop.SetIsVisible(chrome)?;
+        self.tint.SetIsVisible(chrome)?;
+        self.rim.SetIsVisible(chrome && s.tune.rim_scale > 0.01)?;
 
-        self.shadow.SetIsVisible(s.shadow_visible)?;
+        self.shadow.SetIsVisible(chrome && s.shadow_visible)?;
+        if let Some(f) = &*self.frost.borrow() {
+            f.SetIsVisible(chrome && matches!(s.backdrop, Backdrop::Live))?;
+        }
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
@@ -441,8 +449,25 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    /// Show or hide this glass surface's own backdrop, tint, rim, and shadow while keeping content visible.
+    pub fn set_chrome(&self, on: bool, s: &GlassStyle) -> Result<()> {
+        if self.chrome.replace(on) == on {
+            return Ok(());
+        }
+        self.backdrop.SetIsVisible(on)?;
+        self.tint.SetIsVisible(on)?;
+        self.rim.SetIsVisible(on && s.tune.rim_scale > 0.01)?;
+        self.shadow.SetIsVisible(on && s.shadow_visible)?;
+        if let Some(f) = &*self.frost.borrow() {
+            f.SetIsVisible(on && matches!(s.backdrop, Backdrop::Live))?;
+        }
+        Ok(())
+    }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
+        if down && !self.chrome.get() {
+            return Ok(());
+        }
         if self.pressed.replace(down) == down {
             return Ok(());
         }

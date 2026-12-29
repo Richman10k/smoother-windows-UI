@@ -217,7 +217,7 @@ impl App {
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
-        let grip = if self.shown.panel.is_some() || self.shown.menu.is_some() {
+        let grip = if self.st.cfg.bar.merged_bar || self.shown.panel.is_some() || self.shown.menu.is_some() {
             None
         } else if let Grab::Island(i) = self.grab {
             Some((i, true))
@@ -362,7 +362,7 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         if let Slot::Grip(i) = slot {
-            if button == Button::Left && self.shown.panel.is_none() {
+            if button == Button::Left && self.shown.panel.is_none() && !self.st.cfg.bar.merged_bar {
                 win::capture(Some(h));
                 self.grab = Grab::Island(i);
                 self.drag_island(n, i, x);
@@ -373,7 +373,7 @@ impl App {
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
+            if (self.is_island(n, slot) || slot == Slot::Dock) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());

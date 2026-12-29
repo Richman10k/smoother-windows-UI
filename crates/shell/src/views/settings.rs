@@ -236,6 +236,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            l.toggle(tr("Single merged bar"), tr("Combine all islands into one full bar; islands stay locked in place"), cfg.bar.merged_bar, |c| c.bar.merged_bar ^= true);
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -256,7 +257,11 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.note(tr("Hover any island and drag its top three-dot handle to arrange it."));
+            l.note(if cfg.bar.merged_bar {
+                tr("Islands are locked into the single merged bar. Turn off Single merged bar to drag and reorder them.")
+            } else {
+                tr("Hover any island and drag its top three-dot handle to arrange it.")
+            });
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);

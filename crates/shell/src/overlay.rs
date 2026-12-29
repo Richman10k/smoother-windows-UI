@@ -44,9 +44,14 @@ pub struct Cargo {
     pub to: Option<Landing>,
 }
 
+/// Whether panels float above the bar instead of expanding out of an island.
+pub fn panels_float(st: &State) -> bool {
+    st.cfg.bar.floating_panels || st.cfg.bar.merged_bar
+}
+
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    if panels_float(st) {
         None
     } else {
         panel_owner(w)
@@ -128,55 +133,94 @@ pub enum Slot {
     /// Hover drag handle above the centre of an island.
     Grip(Island),
     Bar(Island),
+    /// Empty glass background of the unified merged bar.
+    Dock,
 }
 
-const GRIP_W: f32 = 42.0;
-const GRIP_H: f32 = 13.5;
-/// How far the concave drag tab rises past the bubble's rim (the remaining 4.5 DIPs dissolve into the bubble).
-const GRIP_PROTRUDE: f32 = 9.0;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GripMetrics {
+    w: f32,
+    h: f32,
+    protrude: f32,
+    foot_drop: f32,
+    dot_gap: f32,
+}
+
+/// Compute adaptive drag-tab dimensions that sit flush on wide flat pills and hug circular or
+/// narrow pills (such as the 40×40 AI usage ring) with zero wing overhang.
+fn grip_metrics(w: f32, h: f32, radius: f32) -> GripMetrics {
+    let r = radius.clamp(0.0, (w * 0.5).min(h * 0.5));
+    let flat_half = (w * 0.5 - r).max(0.0);
+    let half_w = if flat_half >= 18.0 { 20.0 } else { (flat_half + r * 0.68).clamp(13.5, 20.0).min((w * 0.44).max(12.0)) };
+    let curve_x = (half_w - flat_half).clamp(0.0, r);
+    let foot_drop = if curve_x > 0.25 { r - (r * r - curve_x * curve_x).max(0.0).sqrt() } else { 0.0 };
+    let curved = foot_drop > 0.5;
+    let protrude = if curved { 7.5 } else { 8.5 };
+    let skirt = if curved { 3.0 } else { 4.5 };
+    let dot_gap = if half_w < 16.0 { 3.6 } else { 4.6 };
+    GripMetrics { w: (half_w * 2.0).round(), h: protrude + foot_drop + skirt, protrude, foot_drop, dot_gap }
+}
 
 /// Each island owns its own permanently attached drag tab inside `glass.above`, so it never
 /// drifts onto another bubble and tracks drags, hover lifts, and resizes in the compositor with zero lag.
 struct Grip {
     layer: Layer,
+    metrics: GripMetrics,
     visible: bool,
     active: bool,
     bottom_edge: bool,
 }
 
 impl Grip {
-    fn new(gfx: &Rc<Gfx>, glass: &smooth_compose::Glass, scale: f32, bottom_edge: bool) -> Result<Grip> {
-        use windows_numerics::Vector3;
+    fn new(gfx: &Rc<Gfx>, glass: &smooth_compose::Glass, metrics: GripMetrics, scale: f32, bottom_edge: bool) -> Result<Grip> {
         let layer = gfx.layer()?;
         layer.visual.SetOpacity(0.0)?;
         glass.above.Children()?.InsertAtTop(&layer.visual)?;
-        let y_off = if bottom_edge { -GRIP_PROTRUDE * scale } else { -(GRIP_H - GRIP_PROTRUDE) * scale };
-        if let Ok(vis) = layer.visual.cast::<Visual>() {
-            let _ = glass.pin_tab(&vis, GRIP_W * scale, y_off, bottom_edge);
+        let mut g = Grip { layer, metrics, visible: false, active: false, bottom_edge };
+        g.attach(glass, metrics, scale, bottom_edge);
+        Ok(g)
+    }
+    fn attach(&mut self, glass: &smooth_compose::Glass, m: GripMetrics, scale: f32, bottom_edge: bool) {
+        use windows_numerics::Vector3;
+        let y_off = if bottom_edge { -m.protrude * scale } else { -(m.h - m.protrude) * scale };
+        if let Ok(vis) = self.layer.visual.cast::<Visual>() {
+            let _ = glass.pin_tab(&vis, m.w * scale, y_off, bottom_edge);
         }
-        let cy = if bottom_edge { GRIP_PROTRUDE * scale } else { (GRIP_H - GRIP_PROTRUDE) * scale };
-        let _ = layer.visual.SetCenterPoint(Vector3 { X: GRIP_W * scale * 0.5, Y: cy, Z: 0.0 });
-        Ok(Grip { layer, visible: false, active: false, bottom_edge })
+        let cy = if bottom_edge { (m.protrude + m.foot_drop * 0.5) * scale } else { (m.h - m.protrude - m.foot_drop * 0.5) * scale };
+        let _ = self.layer.visual.SetCenterPoint(Vector3 { X: m.w * scale * 0.5, Y: cy, Z: 0.0 });
+        self.metrics = m;
+        self.bottom_edge = bottom_edge;
     }
     fn paint(&self, st: &State, scale: f32, active: bool, bottom_edge: bool) -> Result<()> {
         let c = st.pal;
         let bg = if active {
             if c.dark {
-                c.solid.mix(c.accent, 0.24).alpha(0.95)
+                c.solid.mix(c.accent, 0.24).alpha(0.97)
             } else {
-                c.raised.alpha(0.97)
+                c.raised.alpha(0.98)
             }
         } else if c.dark {
-            c.solid.mix(c.tint.0, 0.65).alpha((c.tint.0.a + 0.18).clamp(0.84, 0.96))
+            c.solid.mix(c.tint.0, 0.65).alpha((c.tint.0.a + 0.22).clamp(0.88, 0.98))
         } else {
-            c.solid.mix(c.tint.0, 0.65).alpha((c.tint.0.a + 0.12).clamp(0.88, 0.97))
+            c.solid.mix(c.tint.0, 0.65).alpha((c.tint.0.a + 0.16).clamp(0.90, 0.98))
         };
         let rim = if active { c.accent.alpha(0.86) } else { c.rim };
         let dot = if active { c.text } else { c.dim };
-        self.layer.paint(GRIP_W, GRIP_H, scale, |p| {
-            p.grip_tab(p.area(), GRIP_PROTRUDE, bottom_edge, bg, rim, dot);
+        let m = self.metrics;
+        self.layer.paint(m.w, m.h, scale, |p| {
+            p.grip_tab(p.area(), m.protrude, m.foot_drop, m.dot_gap, bottom_edge, bg, rim, dot);
         })
     }
+}
+
+/// Unified full-width glass backdrop shared by all resting islands in merged single-bar mode.
+struct Dock {
+    glass: smooth_compose::Glass,
+    carrier: Carrier,
+    dividers_host: ContainerVisual,
+    dividers: Layer,
+    rect: Rect,
+    lines: Vec<f32>,
 }
 
 pub struct Overlay {
@@ -191,6 +235,7 @@ pub struct Overlay {
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
+    dock: Option<Dock>,
     grips: Vec<(Island, Grip)>,
     grip_island: Option<Island>,
     touch: Touch,
@@ -262,6 +307,7 @@ impl Overlay {
             _target: target,
             bars,
             panels,
+            dock: None,
             grips: vec![],
             grip_island: None,
             touch,
@@ -336,6 +382,12 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        if let Some(d) = &mut self.dock {
+            d.glass.style(&self.style, &st.pal)?;
+            let shape = smooth_compose::Shape { rect: px(d.rect, self.scale), radius: views::radius_for(st, &What::Island(Island::Pill), d.rect.h) * self.scale };
+            d.glass.move_to(shape, None)?;
+            d.lines.clear();
+        }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         for (_, g) in &self.grips {
             if g.visible {
@@ -407,7 +459,8 @@ impl Overlay {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
-        if let Some((i, x)) = shown.held {
+        let merged = st.cfg.bar.merged_bar;
+        if let Some((i, x)) = shown.held.filter(|_| !merged) {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 p.1.x = x - p.1.w / 2.0;
             }
@@ -419,9 +472,62 @@ impl Overlay {
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
 
+        if merged {
+            let dr = layout::dock_rect(st, self.ctx);
+            let shape = smooth_compose::Shape { rect: px(dr, self.scale), radius: views::radius_for(st, &What::Island(Island::Pill), dr.h) * self.scale };
+            let dock = match &mut self.dock {
+                Some(d) => {
+                    let spring = if unseen { None } else { motion.panel() };
+                    d.glass.move_to(shape, spring)?;
+                    d
+                }
+                None => {
+                    let glass = smooth_compose::Glass::new(&self.gfx, size)?;
+                    glass.style(&self.style, &st.pal)?;
+                    glass.set_anchor(edge.0, edge.1)?;
+                    glass.move_to(shape, None)?;
+                    let carrier = Carrier::new(&self.gfx, &glass)?;
+                    let dividers_host = self.gfx.compositor.CreateContainerVisual()?;
+                    let dividers = self.gfx.layer()?;
+                    dividers_host.Children()?.InsertAtTop(&dividers.visual)?;
+                    glass.content.Children()?.InsertAtTop(&dividers_host)?;
+                    self.bars.Children()?.InsertAtBottom(&carrier.visual)?;
+                    if first || self.side != Side::Here {
+                        carrier.stow()?;
+                    }
+                    glass.show()?;
+                    self.dock.insert(Dock { glass, carrier, dividers_host, dividers, rect: Rect::default(), lines: vec![] })
+                }
+            };
+            let mut sorted: Vec<Rect> = places.iter().map(|p| p.1).collect();
+            sorted.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let lines: Vec<f32> = sorted
+                .windows(2)
+                .filter_map(|pair| {
+                    let gap = pair[1].x - pair[0].right();
+                    (gap <= layout::MERGED_GAP + 8.0).then(|| ((pair[0].right() + pair[1].x) * 0.5 - dr.x).round())
+                })
+                .collect();
+            if dock.rect != dr || dock.lines != lines || dock.dividers.stale() {
+                dock.rect = dr;
+                dock.lines = lines;
+                dock.glass.pin(&dock.dividers_host, shape.rect.w, shape.rect.h)?;
+                let line_col = st.pal.line;
+                let xs = &dock.lines;
+                dock.dividers.paint(dr.w, dr.h, self.scale, |p| {
+                    for &x in xs {
+                        p.fill(rect(x - 0.5, 11.0, 1.0, (dr.h - 22.0).max(4.0)), 0.5, line_col);
+                    }
+                })?;
+            }
+        } else if let Some(d) = self.dock.take() {
+            let _ = self.bars.Children().and_then(|c| c.Remove(&d.carrier.visual));
+        }
+
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
+            let show_chrome = !(merged && self.side == Side::Here && matches!(what, What::Island(_)));
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
@@ -433,6 +539,7 @@ impl Overlay {
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
+                    s.glass.set_chrome(show_chrome, &self.style)?;
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
@@ -449,8 +556,10 @@ impl Overlay {
                 }
                 None => {
                     let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    s.glass.set_chrome(show_chrome, &self.style)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
-                    let g = Grip::new(&self.gfx, &s.glass, self.scale, bottom)?;
+                    let m = grip_metrics(r.w, r.h, views::radius_for(st, &what, r.h));
+                    let g = Grip::new(&self.gfx, &s.glass, m, self.scale, bottom)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
                         c.stow()?;
@@ -475,7 +584,7 @@ impl Overlay {
         }
 
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, (merged && self.side == Side::Here).then_some(true), |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -489,7 +598,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if panels_float(st) && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -528,7 +637,7 @@ impl Overlay {
         if self.cargo.is_none() {
             self.pictures(motion);
         }
-        if shown.panel.is_some() || shown.menu.is_some() || self.side != Side::Here {
+        if shown.panel.is_some() || shown.menu.is_some() || self.side != Side::Here || merged {
             self.set_grip(st, motion, None);
         } else if let Some((i, _)) = shown.held {
             self.set_grip(st, motion, Some((i, true)));
@@ -676,6 +785,14 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
+        if self.side == Side::Here {
+            if let Some(d) = &self.dock {
+                let e = px(self.to_the_edge(st, d.rect), k);
+                v.push((e.x as i32, e.y as i32, e.right() as i32, e.bottom() as i32, 0));
+                let r = px(d.rect, k);
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius_for(st, &What::Island(Island::Pill), d.rect.h) * k) as i32));
+            }
+        }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
             let r = px(self.to_the_edge(st, r), k);
@@ -685,10 +802,10 @@ impl Overlay {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius_for(st, &s.what, s.rect.h) * k) as i32));
         }
-        if self.side == Side::Here {
+        if self.side == Side::Here && !st.cfg.bar.merged_bar {
             if let Some(g) = self.grip_island.and_then(|i| self.grip_rect(st, i)) {
                 let r = px(g, k);
-                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, ((GRIP_H / 2.0) * k) as i32));
+                v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, ((g.h / 2.0) * k) as i32));
             }
         }
         if v != self.region {
@@ -736,7 +853,7 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
-            Slot::Grip(_) => None,
+            Slot::Grip(_) | Slot::Dock => None,
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -747,20 +864,28 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
-            Slot::Grip(_) => return None,
+            Slot::Grip(_) | Slot::Dock => return None,
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx, surface))
     }
-    /// Position of the merged concave three-dot drag tab seated on the centre of a resting island.
-    pub fn grip_rect(&self, st: &State, i: Island) -> Option<Rect> {
+    fn grip_metrics_for(&self, st: &State, i: Island) -> Option<(Rect, GripMetrics)> {
         let s = self.surface(Slot::Bar(i)).filter(|s| matches!(s.what, What::Island(_)))?;
-        let r = s.rect;
+        let m = grip_metrics(s.rect.w, s.rect.h, views::radius_for(st, &s.what, s.rect.h));
+        Some((s.rect, m))
+    }
+    /// Position of the contour-matched three-dot drag tab seated on the centre of a resting island.
+    pub fn grip_rect(&self, st: &State, i: Island) -> Option<Rect> {
+        if st.cfg.bar.merged_bar {
+            return None;
+        }
+        let (r, m) = self.grip_metrics_for(st, i)?;
+        let hit_h = m.protrude + m.foot_drop + 3.0;
         let y = match st.cfg.bar.edge {
-            Edge::Bottom => r.y - GRIP_PROTRUDE,
-            Edge::Top => r.bottom() - (GRIP_H - GRIP_PROTRUDE),
+            Edge::Bottom => r.y - m.protrude,
+            Edge::Top => r.bottom() - (hit_h - m.protrude),
         };
-        Some(rect((r.cx() - GRIP_W / 2.0).round(), y.round(), GRIP_W, GRIP_PROTRUDE + 3.0))
+        Some(rect((r.cx() - m.w / 2.0).round(), y.round(), m.w, hit_h))
     }
     /// Show the merged three-dot drag tab on the hovered/dragged island and retract all others.
     /// Each island owns its own GPU-pinned tab inside `glass.above`, so it can never linger on
@@ -768,19 +893,26 @@ impl Overlay {
     pub fn set_grip(&mut self, st: &State, motion: Motion, target: Option<(Island, bool)>) {
         use smooth_compose::glass::{fade, go};
 
-        let target = target.filter(|(i, _)| self.side == Side::Here && self.grip_rect(st, *i).is_some());
+        let target = target.filter(|(i, _)| !st.cfg.bar.merged_bar && self.side == Side::Here && self.grip_rect(st, *i).is_some());
         let island = target.map(|(i, _)| i);
         let mask_changed = self.grip_island != island;
         self.grip_island = island;
 
         let bottom = st.cfg.bar.edge == Edge::Bottom;
+        let wanted_metrics = target.and_then(|(i, _)| self.grip_metrics_for(st, i).map(|(_, m)| m));
         for (i, g) in &mut self.grips {
             match target {
                 Some((want, active)) if *i == want => {
-                    let repaint = !g.visible || g.active != active || g.bottom_edge != bottom || g.layer.stale();
+                    let mut reattached = false;
+                    if let Some(m) = wanted_metrics.filter(|&m| g.metrics != m || g.bottom_edge != bottom) {
+                        if let Some((_, s)) = self.bar.iter().find(|b| b.0 == *i) {
+                            g.attach(&s.glass, m, self.scale, bottom);
+                            reattached = true;
+                        }
+                    }
+                    let repaint = !g.visible || g.active != active || reattached || g.layer.stale();
                     if repaint {
                         let _ = g.paint(st, self.scale, active, bottom);
-                        g.bottom_edge = bottom;
                     }
                     if !g.visible {
                         let _ = fade(&g.layer.visual, Some(0.0), 1.0, motion.content_in(), Duration::ZERO);
@@ -809,7 +941,7 @@ impl Overlay {
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().map(|b| Slot::Bar(b.0)));
-        if self.side == Side::Here {
+        if self.side == Side::Here && !st.cfg.bar.merged_bar {
             if let Some(i) = self.grip_island {
                 if self.grip_rect(st, i).is_some_and(|r| r.contains(x, y)) {
                     return Some((Slot::Grip(i), None));
@@ -817,12 +949,18 @@ impl Overlay {
             }
         }
         slots.extend(rest.into_iter().map(|b| Slot::Bar(b.0)));
-        slots.into_iter().find_map(|s| {
-            let f = self.surface(s)?;
-            let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
-            let (lx, ly) = f.local(x, y).or_else(below)?;
-            Some((s, f.page.hit(lx, ly)))
-        })
+        slots
+            .into_iter()
+            .find_map(|s| {
+                let f = self.surface(s)?;
+                let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
+                let (lx, ly) = f.local(x, y).or_else(below)?;
+                Some((s, f.page.hit(lx, ly)))
+            })
+            .or_else(|| {
+                let d = self.dock.as_ref().filter(|_| self.side == Side::Here)?;
+                (d.rect.contains(x, y) || self.to_the_edge(st, d.rect).contains(x, y)).then_some((Slot::Dock, None))
+            })
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;
@@ -859,34 +997,44 @@ impl Overlay {
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
-    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
+    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, dock_on: Option<bool>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         let dy = if st.cfg.bar.edge == Edge::Bottom { 88.0 } else { -88.0 } * self.scale;
+        let unified = st.cfg.bar.merged_bar && dock_on.is_some();
         // The pill alone comes out from below itself.
-        let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
+        let far = |r: Rect| if self.alone || unified { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         let leave_time = motion.leave_fade();
+        if let (Some(d), Some(on)) = (&self.dock, dock_on) {
+            let _ = if on {
+                d.carrier.enter(Away { x: 0.0, y: dy, scale: 0.96 }, motion.emerge(0.5), Duration::ZERO, motion.content_out())
+            } else {
+                d.carrier.leave(Away { x: 0.0, y: dy, scale: 0.96 }, motion.sink(), Duration::ZERO, leave_time)
+            };
+        }
         for (i, s, c, on) in list {
             let f = far(s.rect);
-            // Gathered under the pointer, from where they spread out.
-            let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
+            // Gathered under the pointer, from where they spread out (or unified as one bar).
+            let pull = if self.alone || unified { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
-                let after = motion.wave(f - first);
+                let after = if unified { Duration::ZERO } else { motion.wave(f - first) };
                 if i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - s.rect.x, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
-                let near = (1.0 - f / 600.0).max(0.0);
-                c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+                let near = if unified { 0.5 } else { (1.0 - f / 600.0).max(0.0) };
+                let away_scale = if unified { 0.96 } else { 0.66 - 0.36 * near };
+                c.enter(Away { x: pull, y: dy, scale: away_scale }, motion.emerge(near), after, motion.content_out())
             } else {
                 // Reset any hover lift so leaving bubbles glide down smoothly in a staggered wave.
                 let _ = s.glass.lift(0.0, motion.retreat());
-                let after = motion.wave((last - f) * 0.72);
+                let after = if unified { Duration::ZERO } else { motion.wave((last - f) * 0.72) };
                 longest = longest.max(after);
-                c.leave(Away { x: pull * 0.35, y: dy, scale: 0.62 }, motion.sink(), after, leave_time)
+                let away_scale = if unified { 0.96 } else { 0.62 };
+                c.leave(Away { x: pull * 0.35, y: dy, scale: away_scale }, motion.sink(), after, leave_time)
             };
         }
         longest + leave_time + Duration::from_millis(80)
@@ -903,7 +1051,22 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        if st.cfg.bar.merged_bar {
+            for (_, s) in &self.bar {
+                let show_chrome = !(side == Side::Here && matches!(s.what, What::Island(_)));
+                let _ = s.glass.set_chrome(show_chrome, &self.style);
+            }
+        }
+        let dock_on = if !st.cfg.bar.merged_bar {
+            None
+        } else if side == Side::Here && was != Side::Here {
+            Some(true)
+        } else if side != Side::Here && was == Side::Here {
+            Some(false)
+        } else {
+            None
+        };
+        let time = self.carry(st, motion, from, dock_on, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side != Side::Here {
             self.set_grip(st, motion, None);
         }
@@ -944,6 +1107,9 @@ impl Overlay {
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
+        if st.cfg.bar.merged_bar {
+            return;
+        }
         let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
         let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
         let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
@@ -1142,6 +1308,15 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn grip_hugs_circular_pills_without_overhang() {
+        let circle = grip_metrics(40.0, 40.0, 20.0);
+        assert!(circle.w < 32.0, "circular pill grip should stay strictly inside diameter: {circle:?}");
+        assert!(circle.foot_drop > 4.0 && circle.foot_drop < 8.0, "feet should land on the circle arc: {circle:?}");
+        let wide = grip_metrics(140.0, 40.0, 20.0);
+        assert_eq!(wide.w, 40.0);
+        assert_eq!(wide.foot_drop, 0.0);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

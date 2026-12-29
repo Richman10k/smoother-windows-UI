@@ -32,12 +32,40 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
-pub fn autostart() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+fn registered_exe(raw: &str) -> &Path {
+    let trimmed = raw.trim();
+    let p = if let Some(rest) = trimmed.strip_prefix('"') { rest.split('"').next().unwrap_or(trimmed) } else { trimmed.split_whitespace().next().unwrap_or(trimmed) };
+    Path::new(p)
 }
+
+fn startup_disabled() -> bool {
+    util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0))
+}
+
+pub fn autostart() -> bool {
+    !startup_disabled() && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|v| registered_exe(&v).is_file())
+}
+
+/// Ensure Windows startup stays pointed at the currently running executable whenever enabled,
+/// cleaning up stale paths after upgrading to a newer downloaded version.
+pub fn sync_autostart(want: bool) -> bool {
+    // Clean up any legacy pre-rebrand startup entry so two copies never fight on login.
+    util::reg_delete(HKEY_CURRENT_USER, RUN, "Smooth");
+    if want && !startup_disabled() {
+        let current = exe();
+        if current.is_file() {
+            let expected = format!("\"{}\"", current.display());
+            if util::reg_text(HKEY_CURRENT_USER, RUN, APP).as_deref() != Some(expected.as_str()) {
+                let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &expected);
+            }
+        }
+    }
+    autostart()
+}
+
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    util::reg_delete(HKEY_CURRENT_USER, RUN, "Smooth");
     if on {
         util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
     } else {
@@ -288,8 +316,15 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, registered_exe};
     use std::path::Path;
+
+    #[test]
+    fn parses_startup_command_paths() {
+        assert_eq!(registered_exe("\"C:\\Users\\Me\\SmootherUI-v1.0.7-arm64.exe\""), Path::new("C:\\Users\\Me\\SmootherUI-v1.0.7-arm64.exe"));
+        assert_eq!(registered_exe("\"C:\\My Apps\\smoother-ui.exe\" --try"), Path::new("C:\\My Apps\\smoother-ui.exe"));
+        assert_eq!(registered_exe("C:\\smoother-ui.exe"), Path::new("C:\\smoother-ui.exe"));
+    }
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {

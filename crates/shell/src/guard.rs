@@ -72,10 +72,11 @@ pub fn watch(pid: u32) {
     std::thread::sleep(second * 2);
     taskbar::settle();
 
-    // Automatically relaunch after an unexpected crash (unless it failed within the first 15s,
-    // which prevents a crash loop). Intentional exits signal `clean` and never restart.
-    let (code, lived) = code;
-    let crashed = !clean && (code == PANIC || code >= 0xC000_0000) && lived > 15;
+    // Automatically relaunch after any unexpected crash or termination (unless it failed within
+    // the first 10s, which prevents a crash loop, or another copy is already running).
+    // Intentional exits (Quit, update handover, Windows shutdown/logoff) signal `clean` and never restart.
+    let (_code, lived) = code;
+    let crashed = !clean && !running() && lived > 10;
     if crashed && Config::load(&util::data_dir().join("config.toml")).general.auto_restart {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(exe).spawn();

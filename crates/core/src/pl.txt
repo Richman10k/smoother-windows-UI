@@ -590,3 +590,6 @@ Style = Styl
 Subtle hue blended into the glass = Subtelny odcień wmieszany w szkło
 Ultra clear = Super czyste
 Vibrancy = Żywość kolorów
+Single merged bar = Jeden połączony pasek
+Combine all islands into one full bar; islands stay locked in place = Łączy wszystkie wyspy w jeden pełny pasek; wyspy pozostają zablokowane na miejscu
+Islands are locked into the single merged bar. Turn off Single merged bar to drag and reorder them. = Wyspy są zablokowane w jednym połączonym pasku. Wyłącz Jeden połączony pasek, aby je przeciągać i zmieniać ich kolejność.
